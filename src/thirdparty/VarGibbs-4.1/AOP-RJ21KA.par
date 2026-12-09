@@ -1,0 +1,29 @@
+AssociationTransition
+Na+:concentration 1000
+
+AT_AT:entropy  -0.16 +/- 0.23
+TA_AT:entropy  -0.41 +/- 0.23
+CA_GT:entropy  -0.35 +/- 0.21
+GT_CA:entropy  -0.02 +/- 0.20
+CT_GA:entropy  -0.29 +/- 0.27
+GA_CT:entropy  -0.22 +/- 0.20
+CG_GC:entropy   0.08 +/- 0.29
+GC_CG:entropy  -0.02 +/- 0.24
+GG_CC:entropy   0.47 +/- 0.16
+AA_TT:entropy  -0.08 +/- 0.11
+initiation_entropy -25.1 +/- 0.7
+terminal_AT_entropy 0.32 +/- 0.15
+
+AA_TT:enthalpy     0.0 +/- 0.0
+AT_TA:enthalpy     0.0 +/- 0.0
+TA_AT:enthalpy     0.0 +/- 0.0
+CA_GT:enthalpy     0.0 +/- 0.0
+GT_CA:enthalpy     0.0 +/- 0.0
+CT_GA:enthalpy     0.0 +/- 0.0
+GA_CT:enthalpy     0.0 +/- 0.0
+CG_GC:enthalpy     0.0 +/- 0.0
+GC_CG:enthalpy     0.0 +/- 0.0
+GG_CC:enthalpy     0.0 +/- 0.0
+
+initiation_enthalpy      0.0 +/- 0.0
+terminal_AT_enthalpy     0.0 +/- 0.0
