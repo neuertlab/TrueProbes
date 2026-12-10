@@ -1,17 +1,85 @@
 function [ExpressionMatrix,get_expression_time] = A_JH_GetExpressionInfo_V3(gene_table,settings,input_gene_expression_file_locations)
 % This function gets the gene expression information for the on/off-targets that probes bind genome-wide.
 Organism = settings.Organism;
-gene_table = sortrows(gene_table,[7 6],'ascend');
-gene_table = gene_table(gene_table.Match>=settings.MinHomologySearchTargetSize,:);
-MinusStrandedHits = find(contains(gene_table.Strand,'Minus'));
-gene_table_NamesZ = convertCharsToStrings(gene_table.Name);
-contains_RNA = find(ismember(gene_table_NamesZ,settings.RNAdbParser));
-RNA_MissedFilteredHits = intersect(MinusStrandedHits,contains_RNA);
-gene_table = gene_table(setdiff(1:size(gene_table,1),RNA_MissedFilteredHits),:);
-gene_table.Ax = min(gene_table.SubjectIndices,[],2);
-gene_table.Bx = max(gene_table.SubjectIndices,[],2);
-gene_table = sortrows(gene_table,[7 13],'ascend');
-Names = unique(gene_table.Name);
+ProbeDesignBookmarkFile = fullfile(settings.FolderRootName,['(' TranscriptName ')_' settings.rootName '_pipeline_bookmark_' settings.designerName '.json']);
+if (~isfile(ProbeDesignBookmarkFile))
+    fprintf("Bookmark File not found checking if TrueProbes should uses full, streaming, or datastores")
+    fprintf('\n')
+    fprintf('\n')
+    if (~isempty(gene_table))
+        % 1. Define your steps and set your pipeline strategy
+        bookmarkState = struct();
+        % Define initial bookmark configuration
+        bookmarkState.LastUpdated = datetime('now', 'Format', 'yyyy-MM-dd HH:mm:ss');
+        bookmarkState.ProcessedSteps = {};
+        bookmarkState.BLASTING.useStreaming = false;
+        bookmarkState.BLASTING.useDatastore = false;
+        bookmarkState.BLASTING.useFullMemory = true;
+        bookmarkState.BLASTING.isComplete = true;
+        % 2. Encode and write to disk
+        encodedJSON = jsonencode(bookmarkState,'PrettyPrint',true);
+        fid = fopen(ProbeDesignBookmarkFile, 'w');
+        fprintf(fid, '%s', encodedJSON);
+        fclose(fid);
+    else
+        gene_table_streamingFile = fullfile(settings.FolderRootName, ...
+            ['(' TranscriptName ')_' settings.rootName '_hits_table' settings.designerName '_streamed.mat']);
+        gene_table_FileDataStoreFolder = fullfile(settings.FolderRootName, ...
+            ['(' TranscriptName ')_' settings.rootName '_' settings.designerName '_gene_hit_table_FileDataStore']);
+        if isfile(gene_table_streamingFile)
+            bookmarkState.BLASTING.useStreaming = true;
+        else
+            if exist(gene_table_FileDataStoreFolder,'dir')
+                bookmarkState.BLASTING.useDatastore = true;
+            end
+        end
+    end
+else % 1. Read and decode bookmark state
+    bookmarkState_JSON = fileread(ProbeDesignBookmarkFile);
+    bookmarkState = jsondecode(bookmarkState_JSON);
+end
+
+if (bookmarkState.BLASTING.useFullMemory)
+    gene_table = sortrows(gene_table,[7 6],'ascend');
+    gene_table = gene_table(gene_table.Match>=settings.MinHomologySearchTargetSize,:);
+    MinusStrandedHits = find(contains(gene_table.Strand,'Minus'));
+    gene_table_NamesZ = convertCharsToStrings(gene_table.Name);
+    contains_RNA = find(ismember(gene_table_NamesZ,settings.RNAdbParser));
+    RNA_MissedFilteredHits = intersect(MinusStrandedHits,contains_RNA);
+    gene_table = gene_table(setdiff(1:size(gene_table,1),RNA_MissedFilteredHits),:);
+    gene_table.Ax = min(gene_table.SubjectIndices,[],2);
+    gene_table.Bx = max(gene_table.SubjectIndices,[],2);
+    gene_table = sortrows(gene_table,[7 13],'ascend');
+    Names = unique(gene_table.Name);clear gene_table
+elseif (bookmarkState.BLASTING.useStreaming)
+    gene_table_MatFile = fullfile(settings.FolderRootName, ...
+        ['(' settings.GeneName ')_' settings.rootName '_hits_table' settings.designerName '_streamed.mat']);
+    matfile_gene_table = matfile(gene_table_MatFile);
+    N = size(matfile_gene_table.Score,1);
+    gene_table_idx = (1:N)';
+    valid = matfile_gene_table.Match >= settings.MinHomologySearchTargetSize;
+    gene_table_idx = gene_table_idx(valid);
+    Ax = min(matfile_gene_table.SubjectIndices(gene_table_idx,:),[],2);
+    [~,order] = sortrows([matfile_gene_table.Match(gene_table_idx), Ax]);
+    gene_table_idx = gene_table_idx(order);
+    Names = unique(matfile_gene_table.Name(gene_table_idx));clear matfile_gene_table
+elseif (bookmarkState.BLASTING.useDatastores)
+    gene_table_FileDataStoreFolder = fullfile(settings.FolderRootName, ...
+        ['(' settings.GeneName ')_' settings.rootName '_' settings.designerName '_gene_hit_table_FileDataStore']);
+    if exist(gene_table_FileDataStoreFolder,'dir')
+        ds = parquetDatastore(gene_table_FileDataStoreFolder);
+        ds.Files = sort(ds.Files);
+        Tall_gene_table = tall(ds);
+        Tall_gene_table = sortrows(Tall_gene_table, {'Match','ProbeNum'});
+        Tall_gene_table = Tall_gene_table(Tall_gene_table.Match >= settings.MinHomologySearchTargetSize,:);
+        mask = contains(Tall_gene_table.Strand,'Minus') & ismember(Tall_gene_table.Name, settings.RNAdbParser);
+        Tall_gene_table = Tall_gene_table(~mask,:);
+        Tall_gene_table.Ax = min([Tall_gene_table.SubjectStart, Tall_gene_table.SubjectEnd],[],2);
+        Tall_gene_table.Bx = max([Tall_gene_table.SubjectStart, Tall_gene_table.SubjectEnd],[],2);
+        Tall_gene_table = sortrows(Tall_gene_table, {'Match','Ax'});
+        Names = unique(gather(Tall_gene_table.Name));clear Tall_gene_table
+    end
+end
 Names = convertCharsToStrings(Names);
 if (and(strcmp(settings.referenceType,"ENSEMBL"),max(double(contains(extractBefore(Names,' '),'ENS')))==0))
     uniNames = extractBefore(Names,' ');
@@ -31,6 +99,7 @@ if (settings.BLASTrna)
 else
     NonDNA_IDs =[];
 end
+
 %% Check if Expression IDs are in terms of NCBI or ENSEMBL
 %% Get gene expression levels in all tissues and cell types
 Null_DNAcopynum = settings.DNAPloidy;

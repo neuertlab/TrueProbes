@@ -1,10 +1,11 @@
-function [Ks_eq,dHs_eq,dSs_eq,dHs_f,dSs_f,dHs_r,dSs_r,dCps_eq,Kd_eq,dHd_eq,dSd_eq,dHd_f,dSd_f,dHd_r,dSd_r,dCpd_eq,N_Self,N_Cross,ElapsedTimeForSecondaryStructureSeq,ElapsedEquilibriumRateEvaluation] = A_JH_GenerateSecondaryStructureInfo_V3(probes,FinalProbeSet,settings,overrides)
+function [Ks_eq,dHs_eq,dSs_eq,dHs_f,dSs_f,dHs_r,dSs_r,dCps_eq,Nbps_eq,GCFractions_eq,Kd_eq,dHd_eq,dSd_eq,dHd_f,dSd_f,dHd_r,dSd_r,dCpd_eq,Nbpd_eq,GCFractiond_eq,N_Self,N_Cross,ElapsedTimeForSecondaryStructureSeq,ElapsedEquilibriumRateEvaluation] = A_JH_GenerateSecondaryStructureInfo_V3(probes,FinalProbeSet,settings,overrides)
 %Jason Hughes Software to get self binding and cross binding energy for probes used together in a probe set
 
 if nargin < 4
     overrides = struct();
     overrides.includeSelf = true;
     overrides.includeCross = true;
+    overrides.includeCrossDiagonalOnly = false;
 end
 gapOpen = 5;
 N_methods = 8;
@@ -70,8 +71,25 @@ if overrides.includeCross
     BotCrossDimerSeqParsed2 = cell(1,length(FinalProbeSet));
     BotCrossDimerSeqParsed3 = cell(1,length(FinalProbeSet));
     BotCrossDimerSeqParsed4 = cell(1,length(FinalProbeSet));
-    cross_pair_combos = [nchoosek(1:length(FinalProbeSet),2);repmat(1:length(FinalProbeSet),[2 1])'];
-    cross_pair_combos_with_flip =  [nchoosek(1:length(FinalProbeSet),2);fliplr(nchoosek(1:length(FinalProbeSet),2));repmat(1:length(FinalProbeSet),[2 1])'];
+    if ~overrides.includeCrossDiagonalOnly
+		n = numel(FinalProbeSet);
+		idx = 1:n;
+		% Safe nchoosek for n<2
+		if n >= 2
+    	pairs = nchoosek(idx, 2);   % (#pairs) x 2
+		else
+    	pairs = zeros(0,2);         % empty 0x2, keeps concatenations valid
+		end
+
+		selfPairs = [idx(:) idx(:)];    % n x 2 (works for n=1)
+
+		cross_pair_combos = [pairs; selfPairs]; % 2 x (#pairs + n)
+
+		cross_pair_combos_with_flip = [pairs; fliplr(pairs); selfPairs];
+    else
+        cross_pair_combos = [repmat(1:length(FinalProbeSet),[2 1])'];
+        cross_pair_combos_with_flip =  [repmat(1:length(FinalProbeSet),[2 1])'];
+    end
     cross_pair_combos_List = parallel.pool.Constant(cross_pair_combos);
     tempAlign1 = cell(1,size(cross_pair_combos,1));
     tempAlign2 = cell(1,size(cross_pair_combos,1));
@@ -102,7 +120,7 @@ if overrides.includeCross
     clear parfor_tempAlignIntermediate*
     positionY_List = parallel.pool.Constant(positionY);
     positionZ_List = parallel.pool.Constant(positionZ);
-    parfor ii = 1:length(FinalProbeSet)
+    for ii = 1:length(FinalProbeSet)
         TopCrossDimerSeqParsed1{ii}(positionY_List.Value(positionX==ii)) = positionZ_List.Value((positionX==ii),1);
         BotCrossDimerSeqParsed1{ii}(positionY_List.Value(positionX==ii)) = positionZ_List.Value((positionX==ii),2);
         TopCrossDimerSeqParsed2{ii}(positionY_List.Value(positionX==ii)) = positionZ_List.Value((positionX==ii),3);
@@ -150,7 +168,7 @@ if overrides.includeCross
     UniquePairs_List = parallel.pool.Constant(UniquePairs);
     CrossDimerDictionaryNames_List = parallel.pool.Constant(CrossDimerDictionary.Names);
     L = length(FinalProbeSet);
-    parfor ii = 1:length(FinalProbeSet)
+    for ii = 1:length(FinalProbeSet)
         for ij = 1:L
             CrossDimerSeqParsed{ii,ij}(K_Vector_List.Value((U_Vector==ii).*(V_Vector==ij)==1),1) = CrossDimerDictionaryNames_List.Value(UniquePairs_List.Value(Row_Vector_List.Value((U_Vector==ii).*(V_Vector==ij)==1),1));
             CrossDimerSeqParsed{ii,ij}(K_Vector_List.Value((U_Vector==ii).*(V_Vector==ij)==1),2) = CrossDimerDictionaryNames_List.Value(UniquePairs_List.Value(Row_Vector_List.Value((U_Vector==ii).*(V_Vector==ij)==1),2));
@@ -161,7 +179,7 @@ if overrides.includeCross
     parfor_tempPar = cell(size(cross_pair_combos,1), 1);
     cross_pair_combos_with_flip_List = parallel.pool.Constant(cross_pair_combos_with_flip);
     CrossDimerSeqParsed_List = parallel.pool.Constant(CrossDimerSeqParsed);
-    parfor nn = 1:size(cross_pair_combos_with_flip,1)
+    for nn = 1:size(cross_pair_combos_with_flip,1)
         u = cross_pair_combos_with_flip_List.Value(nn,1);
         v = cross_pair_combos_with_flip_List.Value(nn,2);
         [row1,~] = find(triu(cell2mat(arrayfun(@(y) strcmp(flip(CrossDimerSeqParsed_List.Value{u,v}{y,1}),CrossDimerSeqParsed_List.Value{u,v}(:,1)),1:size(CrossDimerSeqParsed_List.Value{u,v},1),'UniformOutput',false))));
@@ -173,7 +191,7 @@ if overrides.includeCross
     V_Vector = cross_pair_combos_with_flip(:,2);
     parfor_tempPar_List = parallel.pool.Constant(parfor_tempPar);
     clear parfor_tempPar
-    parfor ii = 1:length(FinalProbeSet)
+    for ii = 1:length(FinalProbeSet)
         for ij = 1:L
             CrossDimerSeqParsed{ii,ij}( cell2mat(arrayfun(@(nn) parfor_tempPar_List.Value{nn}{3},find((U_Vector == ii).*(V_Vector==ij)),'Un',0))    ,1) = arrayfun(@(x) [],find((U_Vector == ii).*(V_Vector==ij)),'Un',0);
             CrossDimerSeqParsed{ii,ij}( cell2mat(arrayfun(@(nn) parfor_tempPar_List.Value{nn}{4},find((U_Vector == ii).*(V_Vector==ij)),'Un',0))  ,  2) = arrayfun(@(x) [],find((U_Vector == ii).*(V_Vector==ij)),'Un',0);
@@ -195,16 +213,19 @@ ElapsedTimeForSecondaryStructureSeq = toc(start);
 start2 = tic;
 %% Initialize matrix for storing binding affinity calculations
 %Compute binding affinity for self and cross-dimers (equilibrium, and transition-state forward/reverse rates)
+
 sequence_duplexes_thermo_generator_struct_Multi = struct();
-sequence_duplexes_thermo_generator_struct_Multi.Model{1} = F_NearestNeighbors_Parser('Bres86','src/thirdparty/VarGibbs-4.1/P-BS86.par',[]);
-sequence_duplexes_thermo_generator_struct_Multi.Model{2}  = F_NearestNeighbors_Parser('Sant96','src/thirdparty/VarGibbs-4.1/AOP-SL96.par',[]);
-sequence_duplexes_thermo_generator_struct_Multi.Model{3}  = F_NearestNeighbors_Parser('Sant98','src/thirdparty/VarGibbs-4.1/AOP-SL98.par',[]);
-sequence_duplexes_thermo_generator_struct_Multi.Model{4}   = F_NearestNeighbors_Parser('Sugi96','src/thirdparty/VarGibbs-4.1/P-SG96.par',[]);
-sequence_duplexes_thermo_generator_struct_Multi.Model{5}   = F_NearestNeighbors_Parser('Sant04','src/thirdparty/VarGibbs-4.1/P-SL04.par',[]);
-sequence_duplexes_thermo_generator_struct_Multi.Model{6}   = F_NearestNeighbors_Parser('Allawi97','src/thirdparty/VarGibbs-4.1/P-AL97.par',[]);
-sequence_duplexes_thermo_generator_struct_Multi.Model{7}   = F_NearestNeighbors_Parser('Rejali21','src/thirdparty/VarGibbs-4.1/AOP-RJ21KE.par',[]);
-sequence_duplexes_thermo_generator_struct_Multi.Model{8}   = F_NearestNeighbors_Parser('Martins24','src/thirdparty/VarGibbs-4.1/AOP-OW04-69.par','src/thirdparty/VarGibbs-4.1/AOP-MM-60.par');
+sequence_duplexes_thermo_generator_struct_Multi.Model{1} = F_NearestNeighbors_Parser_V2('Bres86','src/thirdparty/VarGibbs-4.1/P-BS86.par',[]);
+sequence_duplexes_thermo_generator_struct_Multi.Model{2}  = F_NearestNeighbors_Parser_V2('Sant96','src/thirdparty/VarGibbs-4.1/AOP-SL96.par',[]);
+sequence_duplexes_thermo_generator_struct_Multi.Model{3}  = F_NearestNeighbors_Parser_V2('Sant98','src/thirdparty/VarGibbs-4.1/AOP-SL98.par',[]);
+sequence_duplexes_thermo_generator_struct_Multi.Model{4}   = F_NearestNeighbors_Parser_V2('Sugi96','src/thirdparty/VarGibbs-4.1/P-SG96.par',[]);
+sequence_duplexes_thermo_generator_struct_Multi.Model{5}   = F_NearestNeighbors_Parser_V2('Sant04','src/thirdparty/VarGibbs-4.1/P-SL04.par',[]);
+sequence_duplexes_thermo_generator_struct_Multi.Model{6}   = F_NearestNeighbors_Parser_V2('Allawi97','src/thirdparty/VarGibbs-4.1/P-AL97.par',[]);
+sequence_duplexes_thermo_generator_struct_Multi.Model{7}   = F_NearestNeighbors_Parser_V2('Rejali21','src/thirdparty/VarGibbs-4.1/AOP-RJ21KE.par',[]);
+sequence_duplexes_thermo_generator_struct_Multi.Model{8}   = F_NearestNeighbors_Parser_V2('Martins24','src/thirdparty/VarGibbs-4.1/AOP-OW04-69.par','src/thirdparty/VarGibbs-4.1/AOP-MM-60.par');
+sequence_duplexes_thermo_generator_struct_Multi.Model{9}   = F_NearestNeighbors_Parser_V2('Rissone25','src/thirdparty/VarGibbs-4.1/AOP-PR25.par',[]);
 sequence_duplexes_thermo_generator_structure = struct2table([sequence_duplexes_thermo_generator_struct_Multi.Model{:}]);
+
 Self_V_List = [];
 Self_J_List = [];
 Cross_V_List  = [];
@@ -269,6 +290,8 @@ SelfEQ_M_vector = struct('SelfEQ_M_vector',cell(1,size(unique_ordered_binding_pa
 SelfFR_I_vector =struct('SelfFR_I_vector',cell(1,size(unique_ordered_binding_paired_input_sequences,1)));
 SelfFR_J_vector = struct('SelfFR_J_vector',cell(1,size(unique_ordered_binding_paired_input_sequences,1)));
 SelfFR_M_vector = struct('SelfFR_M_vector',cell(1,size(unique_ordered_binding_paired_input_sequences,1)));
+Selfprop_I_vector =struct('Selfprop_I_vector',cell(1,size(unique_ordered_binding_paired_input_sequences,1)));
+Selfprop_J_vector = struct('Selfprop_J_vector',cell(1,size(unique_ordered_binding_paired_input_sequences,1)));
 Ks_eq_vector =struct('Ks_eq_vector',cell(1,size(unique_ordered_binding_paired_input_sequences,1)));
 dHs_eq_vector = struct('dHs_eq_vector',cell(1,size(unique_ordered_binding_paired_input_sequences,1)));
 dSs_eq_vector = struct('dSs_eq_vector',cell(1,size(unique_ordered_binding_paired_input_sequences,1)));
@@ -277,6 +300,8 @@ dSs_f_vector = struct('dSs_f_vector',cell(1,size(unique_ordered_binding_paired_i
 dHs_r_vector =struct('dHs_r_vector',cell(1,size(unique_ordered_binding_paired_input_sequences,1)));
 dSs_r_vector = struct('dSs_r_vector',cell(1,size(unique_ordered_binding_paired_input_sequences,1)));
 dCps_eq_vector = struct('dCps_eq_vector',cell(1,size(unique_ordered_binding_paired_input_sequences,1)));
+Nbps_eq_vector = struct('Nbps_eq_vector',cell(1,size(unique_ordered_binding_paired_input_sequences,1)));
+GCFractions_eq_vector = struct('GCFractions_eq_vector',cell(1,size(unique_ordered_binding_paired_input_sequences,1)));
 CrossEQ_I_vector =struct('CrossEQ_I_vector',cell(1,size(unique_ordered_binding_paired_input_sequences,1)));
 CrossEQ_J_vector =struct('CrossEQ_J_vector',cell(1,size(unique_ordered_binding_paired_input_sequences,1)));
 CrossEQ_K_vector =struct('CrossEQ_K_vector',cell(1,size(unique_ordered_binding_paired_input_sequences,1)));
@@ -285,6 +310,10 @@ CrossFR_I_vector =struct('CrossFR_I_vector',cell(1,size(unique_ordered_binding_p
 CrossFR_J_vector =struct('CrossFR_J_vector',cell(1,size(unique_ordered_binding_paired_input_sequences,1)));
 CrossFR_K_vector =struct('CrossFR_K_vector',cell(1,size(unique_ordered_binding_paired_input_sequences,1)));
 CrossFR_M_vector =struct('CrossFR_M_vector',cell(1,size(unique_ordered_binding_paired_input_sequences,1)));
+Crossprop_I_vector =struct('Crossprop_I_vector',cell(1,size(unique_ordered_binding_paired_input_sequences,1)));
+Crossprop_J_vector =struct('Crossprop_J_vector',cell(1,size(unique_ordered_binding_paired_input_sequences,1)));
+Crossprop_K_vector =struct('Crossprop_K_vector',cell(1,size(unique_ordered_binding_paired_input_sequences,1)));
+
 Kd_eq_vector =struct('Kd_eq_vector',cell(1,size(unique_ordered_binding_paired_input_sequences,1)));
 dHd_eq_vector = struct('dHd_eq_vector',cell(1,size(unique_ordered_binding_paired_input_sequences,1)));
 dSd_eq_vector = struct('dSd_eq_vector',cell(1,size(unique_ordered_binding_paired_input_sequences,1)));
@@ -293,6 +322,10 @@ dSd_f_vector = struct('dSd_f_vector',cell(1,size(unique_ordered_binding_paired_i
 dHd_r_vector =struct('dHd_r_vector',cell(1,size(unique_ordered_binding_paired_input_sequences,1)));
 dSd_r_vector = struct('dSd_r_vector',cell(1,size(unique_ordered_binding_paired_input_sequences,1)));
 dCpd_eq_vector = struct('dCpd_eq_vector',cell(1,size(unique_ordered_binding_paired_input_sequences,1)));
+Nbpd_eq_vector = struct('Nbpd_eq_vector',cell(1,size(unique_ordered_binding_paired_input_sequences,1)));
+GCFractiond_eq_vector = struct('GCFractiond_eq_vector',cell(1,size(unique_ordered_binding_paired_input_sequences,1)));
+
+
 unique_ordered_binding_paired_input_sequences_List = parallel.pool.Constant(unique_ordered_binding_paired_input_sequences);
 unique_secondary_structure_pair_to_nonunique_entries_List = parallel.pool.Constant(unique_secondary_structure_pair_to_nonunique_entries);
 
@@ -300,7 +333,7 @@ FinalProbeSet_List = parallel.pool.Constant(FinalProbeSet);
 parfor unique_calc = 1:size(unique_ordered_binding_paired_input_sequences,1)
     [temp_dHeq, temp_dSeq, temp_dGeq, ...
         temp_dHf, temp_dSf, ~, ...
-        temp_dHr, temp_dSr, ~,temp_dCpeq,~] = ...
+        temp_dHr, temp_dSr, ~,temp_dCpeq,~,~,temp_Nbpeq,temp_GCFractioneq] = ...
         F_DeltaGibson_V3(char(unique_ordered_binding_paired_input_sequences_List.Value(unique_calc,1)),char(unique_ordered_binding_paired_input_sequences_List.Value(unique_calc,2)),SaltConcentration,T_hybrid,PrimerConcentration,sequence_duplexes_thermo_generator_structure);
     self_locs = find(double(unique_secondary_structure_pair_to_nonunique_entries_List.Value(:,7)==unique_calc).*...
         double(unique_secondary_structure_pair_to_nonunique_entries_List.Value(:,1)==1));
@@ -309,6 +342,8 @@ parfor unique_calc = 1:size(unique_ordered_binding_paired_input_sequences,1)
     if (~isempty(self_locs))
         V_vector = unique_secondary_structure_pair_to_nonunique_entries_List.Value(self_locs,2);
         J_vector = unique_secondary_structure_pair_to_nonunique_entries_List.Value(self_locs,4);
+        Selfprop_I_vector(unique_calc).Selfprop_I_vector = FinalProbeSet_List.Value(V_vector)';
+        Selfprop_J_vector(unique_calc).Selfprop_J_vector = reshape(J_vector,1,[])';
         SelfEQ_I_vector(unique_calc).SelfEQ_I_vector = repmat(FinalProbeSet_List.Value(V_vector),[1 N_methods])';
         SelfEQ_J_vector(unique_calc).SelfEQ_J_vector = repmat(reshape(J_vector,1,[]),[1 N_methods])';
         SelfEQ_M_vector(unique_calc).SelfEQ_M_vector = repelem((1:N_methods)',length(self_locs),1);
@@ -323,11 +358,16 @@ parfor unique_calc = 1:size(unique_ordered_binding_paired_input_sequences,1)
         dHs_r_vector(unique_calc).dHs_r_vector = repelem(temp_dHr,length(self_locs),1);
         dSs_r_vector(unique_calc).dSs_r_vector = repelem(temp_dSr,length(self_locs),1);
         dCps_eq_vector(unique_calc).dCps_eq_vector = repelem(temp_dCpeq,length(self_locs),1);
+        Nbps_eq_vector(unique_calc).Nbps_eq_vector = repelem(temp_Nbpeq,length(self_locs),1);
+        GCFractions_eq_vector(unique_calc).GCFractions_eq_vector = repelem(temp_GCFractioneq,length(self_locs),1);
     end
     if (~isempty(cross_locs))
         V_vector = unique_secondary_structure_pair_to_nonunique_entries_List.Value(cross_locs,2);
         W_vector = unique_secondary_structure_pair_to_nonunique_entries_List.Value(cross_locs,3);
         K_vector = unique_secondary_structure_pair_to_nonunique_entries_List.Value(cross_locs,4);
+        Crossprop_I_vector(unique_calc).Crossprop_I_vector = FinalProbeSet_List.Value(V_vector)';
+        Crossprop_J_vector(unique_calc).Crossprop_J_vector = FinalProbeSet_List.Value(W_vector)';
+        Crossprop_K_vector(unique_calc).Crossprop_K_vector = reshape(K_vector,1,[])';
         CrossEQ_I_vector(unique_calc).CrossEQ_I_vector = repmat(FinalProbeSet_List.Value(V_vector),[1 N_methods])';
         CrossEQ_J_vector(unique_calc).CrossEQ_J_vector = repmat(FinalProbeSet_List.Value(W_vector),[1 N_methods])';
         CrossEQ_K_vector(unique_calc).CrossEQ_K_vector = repmat(reshape(K_vector,1,[]),[1 N_methods])';
@@ -344,59 +384,90 @@ parfor unique_calc = 1:size(unique_ordered_binding_paired_input_sequences,1)
         dHd_r_vector(unique_calc).dHd_r_vector = repelem(temp_dHr,length(cross_locs),1);
         dSd_r_vector(unique_calc).dSd_r_vector = repelem(temp_dSr,length(cross_locs),1);
         dCpd_eq_vector(unique_calc).dCpd_eq_vector = repelem(temp_dCpeq,length(cross_locs),1);
+        Nbpd_eq_vector(unique_calc).Nbpd_eq_vector = repelem(temp_Nbpeq,length(cross_locs),1);
+        GCFractiond_eq_vector(unique_calc).GCFractiond_eq_vector = repelem(temp_GCFractioneq,length(cross_locs),1);
     end
 end
+Selfprop_I_vector = vertcat(Selfprop_I_vector(:).Selfprop_I_vector);
+Selfprop_J_vector = vertcat(Selfprop_J_vector(:).Selfprop_J_vector);
+Selfprop_IJ_vector = [Selfprop_I_vector Selfprop_J_vector];clear Selfprop_I_vector Selfprop_J_vector
+
 SelfEQ_I_vector = vertcat(SelfEQ_I_vector(:).SelfEQ_I_vector);
 SelfEQ_J_vector = vertcat(SelfEQ_J_vector(:).SelfEQ_J_vector);
 SelfEQ_M_vector = vertcat(SelfEQ_M_vector(:).SelfEQ_M_vector);
+SelfEQ_IJM_vector = [SelfEQ_I_vector SelfEQ_J_vector SelfEQ_M_vector];clear SelfEQ_I_vector SelfEQ_J_vector SelfEQ_M_vector
+
 SelfFR_I_vector = vertcat(SelfFR_I_vector(:).SelfFR_I_vector);
 SelfFR_J_vector = vertcat(SelfFR_J_vector(:).SelfFR_J_vector);
 SelfFR_M_vector = vertcat(SelfFR_M_vector(:).SelfFR_M_vector);
+SelfFR_IJM_vector = [SelfFR_I_vector SelfFR_J_vector SelfFR_M_vector];clear SelfFR_I_vector SelfFR_J_vector SelfFR_M_vector
+
 Ks_eq_vector = vertcat(Ks_eq_vector(:).Ks_eq_vector);
+Ks_eq = ndSparse.build(SelfEQ_IJM_vector,Ks_eq_vector,[size(probes,1),max([N_Self 1]),N_methods]);clear Ks_eq_vector
 dHs_eq_vector = vertcat(dHs_eq_vector(:).dHs_eq_vector);
+dHs_eq = ndSparse.build(SelfEQ_IJM_vector,dHs_eq_vector,[size(probes,1),max([N_Self 1]),N_methods]);clear dHs_eq_vector
 dSs_eq_vector = vertcat(dSs_eq_vector(:).dSs_eq_vector);
+dSs_eq = ndSparse.build(SelfEQ_IJM_vector,dSs_eq_vector,[size(probes,1),max([N_Self 1]),N_methods]);clear dSs_eq_vector
 dCps_eq_vector = vertcat(dCps_eq_vector(:).dCps_eq_vector);
+dCps_eq = ndSparse.build(SelfEQ_IJM_vector,dCps_eq_vector,[size(probes,1),max([N_Self 1]),N_methods]);clear dCps_eq_vector
+clear SelfEQ_IJM_vector
 dHs_f_vector = vertcat(dHs_f_vector(:).dHs_f_vector);
+dHs_f = ndSparse.build(SelfFR_IJM_vector,dHs_f_vector,[size(probes,1),max([N_Self 1]),N_methods2]);clear dHs_f_vector
 dSs_f_vector = vertcat(dSs_f_vector(:).dSs_f_vector);
+dSs_f = ndSparse.build(SelfFR_IJM_vector,dSs_f_vector,[size(probes,1),max([N_Self 1]),N_methods2]);clear dSs_f_vector
 dHs_r_vector = vertcat(dHs_r_vector(:).dHs_r_vector);
+dHs_r = ndSparse.build(SelfFR_IJM_vector,dHs_r_vector,[size(probes,1),max([N_Self 1]),N_methods2]);clear dHs_r_vector
 dSs_r_vector = vertcat(dSs_r_vector(:).dSs_r_vector);
+dSs_r = ndSparse.build(SelfFR_IJM_vector,dSs_r_vector,[size(probes,1),max([N_Self 1]),N_methods2]);clear dSs_r_vector
+clear SelfFR_IJM_vector
+Nbps_eq_vector = vertcat(Nbps_eq_vector(:).Nbps_eq_vector);
+Nbps_eq = ndSparse.build(Selfprop_IJ_vector,Nbps_eq_vector,[size(probes,1),max([N_Self 1])]); clear Nbps_eq_vector
+GCFractions_eq_vector = vertcat(GCFractions_eq_vector(:).GCFractions_eq_vector);
+GCFractions_eq = ndSparse.build(Selfprop_IJ_vector,GCFractions_eq_vector,[size(probes,1),max([N_Self 1])]); clear GCFractions_eq_vector
+clear Selfprop_IJM_vector
+
+Crossprop_I_vector = vertcat(Crossprop_I_vector(:).Crossprop_I_vector);
+Crossprop_J_vector = vertcat(Crossprop_J_vector(:).Crossprop_J_vector);
+Crossprop_K_vector = vertcat(Crossprop_K_vector(:).Crossprop_K_vector);
+Crossprop_IJK_vector = [Crossprop_I_vector Crossprop_J_vector Crossprop_K_vector];clear Crossprop_I_vector Crossprop_J_vector Crossprop_K_vector
+
 CrossEQ_I_vector = vertcat(CrossEQ_I_vector(:).CrossEQ_I_vector);
 CrossEQ_J_vector = vertcat(CrossEQ_J_vector(:).CrossEQ_J_vector);
 CrossEQ_K_vector = vertcat(CrossEQ_K_vector(:).CrossEQ_K_vector);
 CrossEQ_M_vector = vertcat(CrossEQ_M_vector(:).CrossEQ_M_vector);
+CrossEQ_IJKM_vector = [CrossEQ_I_vector CrossEQ_J_vector CrossEQ_K_vector CrossEQ_M_vector];clear CrossEQ_I_vector CrossEQ_J_vector CrossEQ_K_vector CrossEQ_M_vector 
+
 CrossFR_I_vector = vertcat(CrossFR_I_vector(:).CrossFR_I_vector);
 CrossFR_J_vector = vertcat(CrossFR_J_vector(:).CrossFR_J_vector);
 CrossFR_K_vector = vertcat(CrossFR_K_vector(:).CrossFR_K_vector);
 CrossFR_M_vector = vertcat(CrossFR_M_vector(:).CrossFR_M_vector);
-dKd_eq_vector = vertcat(Kd_eq_vector(:).Kd_eq_vector);
-dHd_eq_vector = vertcat(dHd_eq_vector(:).dHd_eq_vector);
-dSd_eq_vector = vertcat(dSd_eq_vector(:).dSd_eq_vector);
-dCpd_eq_vector = vertcat(dCpd_eq_vector(:).dCpd_eq_vector);
-dHd_f_vector = vertcat(dHd_f_vector(:).dHd_f_vector);
-dSd_f_vector = vertcat(dSd_f_vector(:).dSd_f_vector);
-dHd_r_vector = vertcat(dHd_r_vector(:).dHd_r_vector);
-dSd_r_vector = vertcat(dSd_r_vector(:).dSd_r_vector);
-SelfEQ_IJM_vector = [SelfEQ_I_vector SelfEQ_J_vector SelfEQ_M_vector];
-SelfFR_IJM_vector = [SelfFR_I_vector SelfFR_J_vector SelfFR_M_vector];
-CrossEQ_IJKM_vector = [CrossEQ_I_vector CrossEQ_J_vector CrossEQ_K_vector CrossEQ_M_vector];
-CrossFR_IJKM_vector = [CrossFR_I_vector CrossFR_J_vector CrossFR_K_vector CrossFR_M_vector];
+CrossFR_IJKM_vector = [CrossFR_I_vector CrossFR_J_vector CrossFR_K_vector CrossFR_M_vector];clear CrossFR_I_vector CrossFR_J_vector CrossFR_K_vector CrossFR_M_vector 
 
-Ks_eq = ndSparse.build(SelfEQ_IJM_vector,Ks_eq_vector,[size(probes,1),max([N_Self 1]),N_methods]);
-dHs_eq = ndSparse.build(SelfEQ_IJM_vector,dHs_eq_vector,[size(probes,1),max([N_Self 1]),N_methods]);
-dSs_eq = ndSparse.build(SelfEQ_IJM_vector,dSs_eq_vector,[size(probes,1),max([N_Self 1]),N_methods]);
-dCps_eq = ndSparse.build(SelfEQ_IJM_vector,dCps_eq_vector,[size(probes,1),max([N_Self 1]),N_methods]);
-dHs_f = ndSparse.build(SelfFR_IJM_vector,dHs_f_vector,[size(probes,1),max([N_Self 1]),N_methods2]);
-dSs_f = ndSparse.build(SelfFR_IJM_vector,dSs_f_vector,[size(probes,1),max([N_Self 1]),N_methods2]);
-dHs_r = ndSparse.build(SelfFR_IJM_vector,dHs_r_vector,[size(probes,1),max([N_Self 1]),N_methods2]);
-dSs_r = ndSparse.build(SelfFR_IJM_vector,dSs_r_vector,[size(probes,1),max([N_Self 1]),N_methods2]);
-Kd_eq = ndSparse.build(CrossEQ_IJKM_vector,dKd_eq_vector,[size(probes,1),size(probes,1),max([max(N_Cross(:)) 1]),N_methods]);
-dHd_eq = ndSparse.build(CrossEQ_IJKM_vector,dHd_eq_vector,[size(probes,1),size(probes,1),max([max(N_Cross(:)) 1]),N_methods]);
-dSd_eq = ndSparse.build(CrossEQ_IJKM_vector,dSd_eq_vector,[size(probes,1),size(probes,1),max([max(N_Cross(:)) 1]),N_methods]);
-dCpd_eq = ndSparse.build(CrossEQ_IJKM_vector,dCpd_eq_vector,[size(probes,1),size(probes,1),max([max(N_Cross(:)) 1]),N_methods]);
-dHd_f = ndSparse.build(CrossFR_IJKM_vector,dHd_f_vector,[size(probes,1),size(probes,1),max([max(N_Cross(:)) 1]),N_methods2]);
-dSd_f = ndSparse.build(CrossFR_IJKM_vector,dSd_f_vector,[size(probes,1),size(probes,1),max([max(N_Cross(:)) 1]),N_methods2]);
-dHd_r = ndSparse.build(CrossFR_IJKM_vector,dHd_r_vector,[size(probes,1),size(probes,1),max([max(N_Cross(:)) 1]),N_methods2]);
-dSd_r = ndSparse.build(CrossFR_IJKM_vector,dSd_r_vector,[size(probes,1),size(probes,1),max([max(N_Cross(:)) 1]),N_methods2]);
+
+dKd_eq_vector = vertcat(Kd_eq_vector(:).Kd_eq_vector);
+Kd_eq = ndSparse.build(CrossEQ_IJKM_vector,dKd_eq_vector,[size(probes,1),size(probes,1),max([max(N_Cross(:)) 1]),N_methods]);clear Kd_eq_vector
+dHd_eq_vector = vertcat(dHd_eq_vector(:).dHd_eq_vector);
+dHd_eq = ndSparse.build(CrossEQ_IJKM_vector,dHd_eq_vector,[size(probes,1),size(probes,1),max([max(N_Cross(:)) 1]),N_methods]);clear dHd_eq_vector
+dSd_eq_vector = vertcat(dSd_eq_vector(:).dSd_eq_vector);
+dSd_eq = ndSparse.build(CrossEQ_IJKM_vector,dSd_eq_vector,[size(probes,1),size(probes,1),max([max(N_Cross(:)) 1]),N_methods]);clear dSd_eq_vector
+dCpd_eq_vector = vertcat(dCpd_eq_vector(:).dCpd_eq_vector);
+dCpd_eq = ndSparse.build(CrossEQ_IJKM_vector,dCpd_eq_vector,[size(probes,1),size(probes,1),max([max(N_Cross(:)) 1]),N_methods]);clear dCpd_eq_vector
+clear CrossEQ_IJKM_vector
+dHd_f_vector = vertcat(dHd_f_vector(:).dHd_f_vector);
+dHd_f = ndSparse.build(CrossFR_IJKM_vector,dHd_f_vector,[size(probes,1),size(probes,1),max([max(N_Cross(:)) 1]),N_methods2]);clear dHd_f_vector
+dSd_f_vector = vertcat(dSd_f_vector(:).dSd_f_vector);
+dSd_f = ndSparse.build(CrossFR_IJKM_vector,dSd_f_vector,[size(probes,1),size(probes,1),max([max(N_Cross(:)) 1]),N_methods2]);clear dSd_f_vector
+dHd_r_vector = vertcat(dHd_r_vector(:).dHd_r_vector);
+dHd_r = ndSparse.build(CrossFR_IJKM_vector,dHd_r_vector,[size(probes,1),size(probes,1),max([max(N_Cross(:)) 1]),N_methods2]);clear dHd_r_vector
+dSd_r_vector = vertcat(dSd_r_vector(:).dSd_r_vector);
+dSd_r = ndSparse.build(CrossFR_IJKM_vector,dSd_r_vector,[size(probes,1),size(probes,1),max([max(N_Cross(:)) 1]),N_methods2]);clear dSd_r_vector
+clear CrossFR_IJKM_vector
+
+Nbpd_eq_vector = vertcat(Nbpd_eq_vector(:).Nbpd_eq_vector);
+Nbpd_eq = ndSparse.build(Crossprop_IJK_vector,Nbpd_eq_vector,[size(probes,1),size(probes,1),max([max(N_Cross(:)) 1])]); clear Nbpd_eq_vector
+GCFractiond_eq_vector = vertcat(GCFractiond_eq_vector(:).GCFractiond_eq_vector);
+GCFractiond_eq = ndSparse.build(Crossprop_IJK_vector,GCFractiond_eq_vector,[size(probes,1),size(probes,1),max([max(N_Cross(:)) 1])]); clear GCFractiond_eq_vector
+clear Crossprop_IJK_vector
 
 ElapsedEquilibriumRateEvaluation = toc(start2);
 end

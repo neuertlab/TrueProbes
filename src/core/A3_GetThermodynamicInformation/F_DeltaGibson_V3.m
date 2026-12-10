@@ -1,4 +1,4 @@
-function [dHeq, dSeq, dGeq, dHf, dSf, dGf, dHr, dSr, dGr, dCpeq, Tm] = F_DeltaGibson_V3(seq1,seq2,C,T,P,varagin)
+function [dHeq, dSeq, dGeq, dHf, dSf, dGf, dHr, dSr, dGr, dCpeq, Tm, Tm_NonZeroCp, Nbp, GCFraction] = F_DeltaGibson_V3(seq1,seq2,C,T,P,varagin)
 % This function computes terms for DeltaGibson Free energy changes for any two pairs of DNA sequences binding.
 % This function compute DeltaGibson for both binding equilibrium and forward/reverse transition-state rates.
 % Additionally this compute Tm for DNA sequence binding.
@@ -24,9 +24,11 @@ format('long');
 %RNA/DNA;
 %RNA/RNA;
 Np = 400;
+Tr = 37+273.15;
 T_vector = 25:5:75;
 kb = 8.617333262145*10^-5;%eV/K
 b = 1/(kb*(273.15));%T
+R = 0.001987204259;%gas constant [Energy Kcal/mol K
 %Tm = dH/dS
 %Keq = exp(-dH/RT(1-T/Tm))
 %http://matlab.cheme.cmu.edu/2011/12/20/the-gibbs-free-energy-of-a-reacting-mixture-and-the-equilibrium-composition/#13
@@ -41,7 +43,7 @@ RV = @(x) (seqrcomplement(x));
 SaltConcentration = C;
 Temperature = T;
 PrimerConc = P;
-
+GCFraction = 0;
 
 if (nargin>5)
     sequence_duplexes_thermo_generator_structure = varagin;
@@ -53,32 +55,49 @@ if (nargin>5)
     seq2_w = upper(convertCharsToStrings({RV(seq2) RV(seq2)}));
     %starting point is alignment sequence which is different from seq1 and
     %seq2
-
     %for cross dimer sequences before input given seq2 is reversed.
     % 5' seq 1   3'    (RNA)                        input 5' seq1 3', bottom sequence 5' to 3' 
     %3'  seq 2 Pre Reversal  5' 
-
     % bottom sequence effectvely is the probe 5' to 3', means 
     % convention says seq1 is target
-
-    % 
     % probe used reverse complement of [but convention inside is that RNA
     % is sequence 1. and probe be sequence 2
-    n_mod = 8;
-    dH = sequence_duplexes_thermo_generator_structure.States{n_mod,1}(seq1_w,seq2_w,1);
-    dS = sequence_duplexes_thermo_generator_structure.States{n_mod,2}(seq1_w,seq2_w,1);
-    dG = sequence_duplexes_thermo_generator_structure.States{n_mod,3}(seq1_w,seq2_w,1,Temperature);
-    % dH = sequence_duplexes_thermo_generator_structure.States_Salt_Corrected_DNA_DNA{n_mod,1}(seq1_w,seq2_w,1,sequence_duplexes_thermo_generator_structure.Salt_NN_ModelReference_Molarity(n_mod),SaltConcentration)
-    % dS = sequence_duplexes_thermo_generator_structure.States_Salt_Corrected_DNA_DNA{n_mod,2}(seq1_w,seq2_w,1,sequence_duplexes_thermo_generator_structure.Salt_NN_ModelReference_Molarity(n_mod),SaltConcentration)
-    % dG = sequence_duplexes_thermo_generator_structure.States_Salt_Corrected_DNA_DNA{n_mod,3}(seq1_w,seq2_w,1,Temperature,sequence_duplexes_thermo_generator_structure.Salt_NN_ModelReference_Molarity(1),SaltConcentration)
-    % % feeding in cross-dimer seqs
-    % dH = sequence_duplexes_thermo_generator_structure.States_Salt_Corrected_DNA_RNA{n_mod,1}(seq1_w,seq2_w,1,sequence_duplexes_thermo_generator_structure.Salt_NN_ModelReference_Molarity(n_mod),SaltConcentration)
-    % dS = sequence_duplexes_thermo_generator_structure.States_Salt_Corrected_DNA_RNA{n_mod,2}(seq1_w,seq2_w,1,sequence_duplexes_thermo_generator_structure.Salt_NN_ModelReference_Molarity(n_mod),SaltConcentration)
-    % dG = sequence_duplexes_thermo_generator_structure.States_Salt_Corrected_DNA_RNA{n_mod,3}(seq1_w,seq2_w,1,Temperature,sequence_duplexes_thermo_generator_structure.Salt_NN_ModelReference_Molarity(n_mod),SaltConcentration)
-    %     % top 5' to 3' bottom reveres match
-    dHeq(N_models) = dH(2);
-    dSeq(N_models) = dS(2)/1000;
-    dGeq(N_models) = dG(2);
+
+    dH_matrix = CATnWrapper(cellfun(@(X) X(seq1_w,seq2_w,1),sequence_duplexes_thermo_generator_structure.Sequence_Duplexes_dH,'Un',0),2);
+    dS_matrix = CATnWrapper(cellfun(@(X) X(seq1_w,seq2_w,1),sequence_duplexes_thermo_generator_structure.Sequence_Duplexes_dS,'Un',0),2);
+    dG_matrix = CATnWrapper(cellfun(@(X) X(seq1_w,seq2_w,1,Temperature),sequence_duplexes_thermo_generator_structure.Sequence_Duplexes_dG,'Un',0),2);
+    dCp_matrix = CATnWrapper(cellfun(@(X) X(seq1_w,seq2_w,1),sequence_duplexes_thermo_generator_structure.Sequence_Duplexes_dCp,'Un',0),2);
+  
+
+    dHeq(1:N_models) = dH_matrix(2,1:N_models);
+    dSeq(1:N_models) = dS_matrix(2,1:N_models)/1000;
+    dCpeq(1:N_models) = dCp_matrix(2,end)/1000;
+    dGeq(1:N_models) = dG_matrix(2,1:N_models);
+    Keq(1:N_models) = exp(-dGeq/(R*(Temperature+273.15)));
+    %fGC_matrix
+    %lengh_matrix
+
+    % sequence_duplexes_thermo_generator_structure.Sequence_Duplexes_dG
+    % 
+    % dH = sequence_duplexes_thermo_generator_structure.States{n_mod,1}(seq1_w,seq2_w,1);
+    % dS = sequence_duplexes_thermo_generator_structure.States{n_mod,2}(seq1_w,seq2_w,1);
+    % dG = sequence_duplexes_thermo_generator_structure.States{n_mod,3}(seq1_w,seq2_w,1,Temperature);
+    % % dH = sequence_duplexes_thermo_generator_structure.States_Salt_Corrected_DNA_DNA{n_mod,1}(seq1_w,seq2_w,1,sequence_duplexes_thermo_generator_structure.Salt_NN_ModelReference_Molarity(n_mod),SaltConcentration)
+    % % dS = sequence_duplexes_thermo_generator_structure.States_Salt_Corrected_DNA_DNA{n_mod,2}(seq1_w,seq2_w,1,sequence_duplexes_thermo_generator_structure.Salt_NN_ModelReference_Molarity(n_mod),SaltConcentration)
+    % % dG = sequence_duplexes_thermo_generator_structure.States_Salt_Corrected_DNA_DNA{n_mod,3}(seq1_w,seq2_w,1,Temperature,sequence_duplexes_thermo_generator_structure.Salt_NN_ModelReference_Molarity(1),SaltConcentration)
+    % % % feeding in cross-dimer seqs
+    % % dH = sequence_duplexes_thermo_generator_structure.States_Salt_Corrected_DNA_RNA{n_mod,1}(seq1_w,seq2_w,1,sequence_duplexes_thermo_generator_structure.Salt_NN_ModelReference_Molarity(n_mod),SaltConcentration)
+    % % dS = sequence_duplexes_thermo_generator_structure.States_Salt_Corrected_DNA_RNA{n_mod,2}(seq1_w,seq2_w,1,sequence_duplexes_thermo_generator_structure.Salt_NN_ModelReference_Molarity(n_mod),SaltConcentration)
+    % % dG = sequence_duplexes_thermo_generator_structure.States_Salt_Corrected_DNA_RNA{n_mod,3}(seq1_w,seq2_w,1,Temperature,sequence_duplexes_thermo_generator_structure.Salt_NN_ModelReference_Molarity(n_mod),SaltConcentration)
+    % %     % top 5' to 3' bottom reveres match
+    % 
+    % dHeq(N_models) = dH(2);
+    % dSeq(N_models) = dS(2)/1000;
+    % dGeq(N_models) = dG(2);
+
+    Nbp = sequence_duplexes_thermo_generator_structure.debug(1).Num_BasePairs(seq1_w,seq2_w,1); 
+    Ngc = sequence_duplexes_thermo_generator_structure.debug(1).Sequence_Duplexes_NumberOf_CG_BasePairs(seq1_w,seq2_w,1); 
+    GCFraction = Ngc/Nbp;
 end
 if (strcmp(seq1,seq2))%for when they are the same
     seq1 = strip(seq1,'N');%remove insertions
@@ -90,7 +109,7 @@ else
     seq1 = seq1(st:st+length(seq2)-1);
 end
 seq2c = reverse(seq2);
-
+Nbp = length(seq2c);
 %Removes mismatch/Drop out effect of mismatches
 %Cherepinsky, V., Hashmi, G., & Mishra, B. (2010). Competitive hybridization models. Physical Review E, 82(5), 051914.
 %Find Mismatches
@@ -103,6 +122,9 @@ MisMatchLoc = find(IsMisMatched);
 MatchedLoc = setdiff(allLocs,MisMatchLoc);
 seq1Matched = seq1(MatchedLoc);
 seq2Matched = seq2c(MatchedLoc);
+seqdb = string(upper([seq1Matched; seq2Matched]'));
+Ngc = sum(max([contains(seqdb,'CG') contains(seqdb,'GC')],[],2));
+GCFraction = Ngc/Nbp;    
 %delta Sd wrong?  correct sometimes also incorrect double
 %wrong for more gcs?
 
@@ -156,11 +178,25 @@ if (~isempty(MatchedLoc))
     dGf = dGt(1:3);
     dGr = dGt(4:6);    
     Tm = 0.5*(seq1_Data.Tm+seq2_Data.Tm);
+    numS = double(nt2int(upper(convertStringsToChars(RV(seq1Matched)))));
+    if all(5-numS == numS(end:-1:1)) 
+        self_comp_coefficient = 1; 
+    else
+        self_comp_coefficient  = 4;
+    end
+    oligoConcentrationFactor = PrimerConc./self_comp_coefficient;
+    SaltCorr_Function = @(NumBP,SaltConc,SaltRefConc) 0.000368*NumBP.*log(SaltConc./SaltRefConc);
+    SaltCorr_dSeq = SaltCorr_Function(Nbp,SaltConcentration,sequence_duplexes_thermo_generator_structure.Salt_NN_ModelReference_Molarity(1:N_models));
+    input_LW = (1/Tr*dHeq./dCpeq-1).*oligoConcentrationFactor.^(R./dCpeq).*exp((dSeq+SaltCorr_dSeq)./dCpeq-1);
+    input_LW(input_LW<=-1/exp(1)) = NaN;
+    %Tm_ZeroCp = dHeq./(dSeq+R*log(oligoConcentrationFactor))+16.6.*log10(SaltConc./sequence_duplexes_thermo_generator_structure.Salt_NN_ModelReference_Molarity(1:N_models))-273.15;
+    Tm_NonZeroCp = (dHeq./dCpeq-Tr)./lambertw(input_LW)-273.15;
 else
     dHeq(1:N_models-1) = Inf*ones(N_models-1,1);
     dSeq(1:N_models-1) = Inf*ones(N_models-1,1);
     dGeq(1:N_models-1) = Inf*ones(N_models-1,1);
     Tm(1:N_models-1) = NaN*ones(N_models-1,1);
+    Tm_NonZeroCp = NaN*ones(N_models-1,1);
     dHf = Inf*ones(3,1);
     dHr = Inf*ones(3,1);
     dSf = Inf*ones(3,1);
@@ -173,6 +209,7 @@ if (isempty(seq1))
     dSeq = Inf*ones(N_models,1);
     dGeq = Inf*ones(N_models,1);
     Tm = NaN*ones(N_models-1,1);
+    Tm_NonZeroCp = NaN*ones(N_models-1,1);
     dHf = Inf*ones(3,1);
     dHr = Inf*ones(3,1);
     dSf = Inf*ones(3,1);

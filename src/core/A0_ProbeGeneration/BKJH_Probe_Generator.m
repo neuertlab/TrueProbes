@@ -30,7 +30,7 @@ if (isOffline)
     else
         FNAFiles_1 = [];
     end
-    if (~isempty(FNAFiles_FASTA)&&~isempty(FNAFiles_FRN))
+    if (~isempty(FNAFiles_FASTA)&&~isempty(FNAFiles_FRN));
         FNAFiles_2 = cat(1,FNAFiles_FASTA,FNAFiles_FRN);
     elseif (~isempty(FNAFiles_FASTA))
         FNAFiles_2 = FNAFiles_FNA;

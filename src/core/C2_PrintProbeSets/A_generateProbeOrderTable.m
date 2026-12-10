@@ -137,7 +137,7 @@ for n = 1:N_Software
         Pset_SpecificitySortedOG(ismember(Pset_SpecificitySortedOG,ProbeDesignResults3.SoftwareResults(outGroup1(n)).ProbesWithRibosomalHits))=[]; 
         Pset_SpecificitySortedOG(ismember(Pset_SpecificitySortedOG,Pset_SpecificitySorted))=[];  
         Pset_SpecificitySorted = [Pset_SpecificitySorted Pset_SpecificitySortedOG];
-        for p = 1:N_FullProbes
+        for p = 1:N_Fullfrobes
             if (p<=N_TrimProbes)
                 num = num2str(p);  
             else

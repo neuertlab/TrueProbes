@@ -28,8 +28,6 @@ if isequal(sort(e(imag(e)>0)),sort(conj(e(imag(e)<0))))
 end
 flip_function = @(Row,Status) flip([flip(Row(1:1+sum(~isinf(Status)))); Row(2+sum(~isinf(Status)):end)]); 
 if (sum(isinf(q0)+isnan(q0),'all')+sum(alphas==0,'all')==0)
-
-
 q = permute(CATnWrapper(arrayfun(@(target) CATnWrapper(arrayfun(@(cell) flip_function(q0(:,cell,target),e1(:,cell,target)),1:n_cells,'Un',0),2),1:n_genes,'Un',0),3),[3 1 2]);
 %add step that checks if in all cells if there is a cell with zero probes bound for target to get zero bound distribution and not NaN.
 Px1 = fliplr(alphas.*q);%Probability distribution added in reverse order of coefficients

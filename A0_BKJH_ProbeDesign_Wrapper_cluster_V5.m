@@ -84,6 +84,10 @@ else
 end
 RunOffline = 1;%Is Design Run Offline using databases or looks online to get genbank record
 UseFlankingInfo = 0;
+ComputeFlankingInfo = 0;
+MaxExpectValue = Inf;
+MinBitScore = -Inf;
+
 %% Parse Input Setting Parameters
 inputsParameterSettings = readstruct(input_parameters);
 settings.otherLocRoot =  inputsParameterSettings.customOrganism_Database_Location.customRoot_FASTA;
@@ -103,6 +107,7 @@ BLASTdna = inputsParameterSettings.MainProbe_Settings.BLAST_DNA; %Decides if you
 ExpressionReferenceForProbeDesign = inputsParameterSettings.MainProbe_Settings.ExpressionReferenceForProbeDesign; % which expression reference to use for designing probes, default 0 meaning equal expression.
 targetStrand = inputsParameterSettings.MainProbe_Settings.targetStrand; %Target strand to design probes against. 1 for RNA
 
+%BLASTdna = 1;
 %% Design Filtering Settings (You Usually will not change)
 RemoveProbesBindingOffTargetRibosomalHits = inputsParameterSettings.DesignFiltering_Settings.RemoveProbesBindingOffTargetRibosomalHits;% Filter out probes with targets hits to ribosomal proteins
 packOptimal_ProbesWithNoOffTargets = inputsParameterSettings.DesignFiltering_Settings.packOptimal_ProbesWithNoOffTargets;%when designing probes without off-targets do optimal packing to get the most or normal selection not considering packing efficiency
@@ -508,8 +513,11 @@ settings.TargetBatchSize = Parallelization_targetBatchSize;
 settings.MinProbeSize = minProbeSize;
 settings.MaxProbeSize = maxProbeSize;
 settings.MinHomologySearchTargetSize = MinHomologySearchTargetSize;
+settings.MaxExpectValue = MaxExpectValue;
+settings.MinBitScore = MinBitScore;
 settings.N_model = Gibbs_Model;
 settings.UseFlankingInfo = UseFlankingInfo;
+settings.ComputeFlankingInfo = ComputeFlankingInfo;
 settings.ExpressionReferenceForDesigningProbes = ExpressionReferenceForProbeDesign;
 
 
@@ -680,7 +688,6 @@ fprintf('\n')
 settings.DNAdbParser = DNAdbParser;
 settings.RNAdbParser = RNAdbParser;
 
-
 %% Get Gene Expression Information
 try
     load([settings.FolderRootName filesep '(' geneNames ')_' settings.rootName '_ExpressionInfo' designerName '.mat'],'ExpressionMatrix');
@@ -707,7 +714,9 @@ try
     load([settings.FolderRootName filesep '(' geneNames ')_' settings.rootName '_dHInfo' designerName '.mat'],'-mat','dHon_f','dHon_r','dHon_eq','dHeq_Match','dHf_Match','dHr_Match');
     load([settings.FolderRootName filesep '(' geneNames ')_' settings.rootName '_dSInfo' designerName '.mat'],'-mat','dSon_f','dSon_r','dSon_eq','dSeq_Match','dSf_Match','dSr_Match');
     load([settings.FolderRootName filesep '(' geneNames ')_' settings.rootName '_TmInfo' designerName '.mat'],'-mat','Tm_on','Tm_Match');
+    load([settings.FolderRootName filesep '(' geneNames ')_' settings.rootName '_TranscendentalTmInfo' designerName '.mat'],'-mat','TranscendentalTm_on_With_Cp','TranscendentalTm_MatchWith_Cp');
     load([settings.FolderRootName filesep '(' geneNames ')_' settings.rootName '_dCpInfo' designerName '.mat'],'-mat','dCpon_eq','dCpeq_Match');
+    load([settings.FolderRootName filesep '(' geneNames ')_' settings.rootName '_BasePairInfo' designerName '.mat'],'-mat','Nbp_on','Nbp_Match','GCFraction_on','GCFraction_Match');
     fprintf("Loading probe target thermodynamic information")
     fprintf('\n')
     fprintf('\n')
@@ -716,14 +725,14 @@ catch
     fprintf('\n')
     fprintf('\n')
     tic
-    [Kb_Match,Kon,Koff,dHeq_Match,dSeq_Match,dHf_Match,dSf_Match,dHr_Match,dSr_Match,dCpeq_Match,dHon_eq,dSon_eq,dHon_f,dSon_f,dHon_r,dSon_r,dCpon_eq,Tm_on,Tm_Match] = ...
-        A_JH_GenerateThermoInfo_V5(probes,gene_table,geneNames,settings);%add Kon Koff
-    save([settings.FolderRootName filesep '(' geneNames ')_' settings.rootName '_Tm' num2str(settings.HybridizationTemperature) '_OnOffThermoInfo' designerName '.mat'],'-mat','Kon','Koff','Kb_Match','-v7.3');
+    [Kb_Match,Kon,Koff,dHeq_Match,dSeq_Match,dHf_Match,dSf_Match,dHr_Match,dSr_Match,dCpeq_Match,dHon_eq,dSon_eq,dHon_f,dSon_f,dHon_r,dSon_r,dCpon_eq,Tm_on,Tm_Match,TranscendentalTm_on_With_Cp,TranscendentalTm_MatchWith_Cp,Nbp_on,Nbp_Match,GCFraction_on,GCFraction_Match] = A_JH_GenerateThermoInfo_V5(probes,gene_table,geneNames,settings);
+      save([settings.FolderRootName filesep '(' geneNames ')_' settings.rootName '_Tm' num2str(settings.HybridizationTemperature) '_OnOffThermoInfo' designerName '.mat'],'-mat','Kon','Koff','Kb_Match','-v7.3');
     save([settings.FolderRootName filesep '(' geneNames ')_' settings.rootName '_dHInfo' designerName '.mat'],'-mat','dHon_f','dHon_r','dHon_eq','dHeq_Match','dHf_Match','dHr_Match','-v7.3');
     save([settings.FolderRootName filesep '(' geneNames ')_' settings.rootName '_dSInfo' designerName '.mat'],'-mat','dSon_f','dSon_r','dSon_eq','dSeq_Match','dSf_Match','dSr_Match','-v7.3');
     save([settings.FolderRootName filesep '(' geneNames ')_' settings.rootName '_TmInfo' designerName '.mat'],'-mat','Tm_on','Tm_Match','-v7.3');
+    save([settings.FolderRootName filesep '(' geneNames ')_' settings.rootName '_TranscendentalTmInfo' designerName '.mat'],'-mat','TranscendentalTm_on_With_Cp','TranscendentalTm_MatchWith_Cp','-v7.3');
     save([settings.FolderRootName filesep '(' geneNames ')_' settings.rootName '_dCpInfo' designerName '.mat'],'-mat','dCpon_eq','dCpeq_Match','-v7.3');
-    toc
+    save([settings.FolderRootName filesep '(' geneNames ')_' settings.rootName '_BasePairInfo' designerName '.mat'],'-mat','Nbp_on','Nbp_Match','GCFraction_on','GCFraction_Match','-v7.3');
     tEnd = toc;
     fprintf("Time elapsed to compute probe target thermodynamic information %g seconds",round(tEnd,3,"significant"))
     fprintf('\n')
@@ -735,9 +744,11 @@ try
     load([settings.FolderRootName filesep '(' geneNames ')_binding_hits_map' designerName '.mat'],'DoesProbeBindSite2')
     load([settings.FolderRootName filesep '(' geneNames ')_Tm' num2str(T_hybrid) '_BindingEnergyMatrix2' designerName '.mat'],'Kb_Complement')
     load([settings.FolderRootName filesep '(' geneNames ')_Tm' num2str(T_hybrid) '_BindingEnergyMatrix' designerName '.mat'],'Kb_mod')
+    load([settings.FolderRootName filesep '(' geneNames ')_BasePairMatrices' designerName '.mat'],'Nbp_mod','GCFraction_mod')
     load([settings.FolderRootName filesep '(' geneNames ')_BindingMatrices' designerName '.mat'],'dHeq_mod','dSeq_mod','dHf_mod','dSf_mod','dHr_mod','dSr_mod','dCp_mod')
     if (settings.BLASTdna)
         load([settings.FolderRootName filesep '(' geneNames ')_BindingMatrices2' designerName '.mat'],'dHeq_Complement','dSeq_Complement','dHf_Complement','dSf_Complement','dHr_Complement','dSr_Complement','dCp_Complement')
+        load([settings.FolderRootName filesep '(' geneNames ')_BasePairMatrices2' designerName '.mat'],'Nbp_Complement','GCFraction_Complement')
     end
     fprintf("Loading probe target binding site maps")
     fprintf('\n')
@@ -748,9 +759,9 @@ catch
     fprintf('\n')
     tic
     [Kb_mod,Kb_Complement,DoesProbeBindSite2,~,~,~,~,...
-        dHeq_mod,dSeq_mod,dHf_mod,dSf_mod,dHr_mod,dSr_mod,~,dCp_mod,...
-        dHeq_Complement,dSeq_Complement,dHf_Complement,dSf_Complement,dHr_Complement,dSr_Complement,dCp_Complement] = ...
-        A_JH_GetSiteMapping_V6(probes,settings,gene_table,Kb_Match,dHeq_Match,dSeq_Match,dHf_Match,dSf_Match,dHr_Match,dSr_Match,dCpeq_Match,Tm_Match);
+        dHeq_mod,dSeq_mod,dHf_mod,dSf_mod,dHr_mod,dSr_mod,~,~,dCp_mod,Nbp_mod,GCFraction_mod,...
+        dHeq_Complement,dSeq_Complement,dHf_Complement,dSf_Complement,dHr_Complement,dSr_Complement,dCp_Complement,Nbp_Complement,GCFraction_Complement] = ...
+        A_JH_GetSiteMapping_V6(probes,settings,gene_table,Kb_Match,dHeq_Match,dSeq_Match,dHf_Match,dSf_Match,dHr_Match,dSr_Match,dCpeq_Match,Tm_Match,TranscendentalTm_MatchWith_Cp,Nbp_Match,GCFraction_Match);
     tEnd = toc;
     fprintf("Time elapsed to create probe target binding site maps %g seconds",round(tEnd,3,"significant"))
     fprintf('\n')
@@ -765,6 +776,8 @@ if (ExpressionReferenceForProbeDesign==0)
 else
     EKernel = ExpressionMatrix(:,ExpressionReferenceForProbeDesign);
 end
+
+
 Kon = squeeze(Kon(:,Gibbs_Model));
 Kb_mod = squeeze(Kb_mod(:,:,:,Gibbs_Model));
 DoesProbeBindSite = DoesProbeBindSite2;
@@ -774,8 +787,11 @@ else
     dHeq_Complement= [];
     dCp_Complement= [];
     dSeq_Complement= [];
+    Nbp_Complement = [];
+    GCFraction_Complement = [];
     Kb_Complement = [];
 end
+
 try
     load([settings.FolderRootName filesep '(' geneNames ')_' settings.rootName '_Tm' num2str(T_hybrid) '_BasicDesignerStats' designerName '.mat'],'Tvec_RNA','Svec_RNA','TPvec_RNA','TSvec_RNA','TPvec_logKOFF_RNA','TPvec_logKOFFdivON_RNA','TPvec_logKONdivOFF_RNA',...
         'Nvec_RNAmulti','Tvec_DNA','Svec_DNA','TPvec_DNA','TSvec_DNA','TPvec_logKOFF_DNA','TPvec_logKOFFdivON_DNA','TPvec_logKONdivOFF_DNA','TPvec_logKOFFdivCOMP_DNA','TPvec_logKCOMPdivOFF_DNA',...
@@ -821,9 +837,17 @@ catch
     fprintf('\n')
     fprintf('\n')
 end
-gene_table0 = gene_table;
+
+isGeneTableEmpty = isempty(gene_table);
+[Lambda, Kappa] = Lookup_blastn_ScorePsarameters(settings);
+BitScore_Function = @(L,K,S0) (L*S0-log(K))/log(2);
+if isGeneTableEmpty
+    [~,gene_table] = A4_GenerateGeneTableIndex(settings,gene_table);
+end
 gene_table = sortrows(gene_table,[7 6],'ascend');
 gene_table = gene_table(gene_table.Match>=settings.MinHomologySearchTargetSize,:);
+gene_table = gene_table(gene_table.Expect<=settings.MaxExpectValue,:);
+gene_table = gene_table(BitScore_Function(Lambda,Kappa,gene_table.Score)>=settings.MinBitScore,:);
 MinusStrandedHits = find(contains(gene_table.Strand,'Minus'));
 gene_table_NamesZ = convertCharsToStrings(gene_table.Name);
 contains_RNA = find(ismember(gene_table_NamesZ,settings.RNAdbParser));
@@ -843,14 +867,14 @@ else
     end
 end
 if (settings.BLASTdna)
-DNA_IDs = find(~ismember(Names,settings.DNAdbParser));%IDs
+    DNA_IDs = find(ismember(Names,settings.DNAdbParser));
 else
-DNA_IDs = [];
+    DNA_IDs = [];
 end
 if (settings.BLASTrna)
-NonDNA_IDs = find(ismember(Names,settings.RNAdbParser));%IDs
+    NonDNA_IDs = find(ismember(Names,settings.RNAdbParser));
 else
-NonDNA_IDs =[];
+    NonDNA_IDs =[];
 end
 ON_IDs_specific = find(ismember(uniNames,extractBefore(settings.transcript_IDs{:},'.')));
 ON_IDs_agnostic = find(ismember(uniNames,extractBefore(settings.transcript_IDs_desired{:},'.')));
@@ -865,7 +889,8 @@ Lp_designed_min = min(cell2mat(cellfun(@length,probes(chosenProbes,2),'UniformOu
 Lp_designed_max = max(cell2mat(cellfun(@length,probes(chosenProbes,2),'UniformOutput',false)));
 TL_hits = zeros(length(min(settings.MinHomologySearchTargetSize,Lp_designed_min):Lp_designed_max),size(probes,1));
 for L = min(settings.MinHomologySearchTargetSize,Lp_designed_min):Lp_designed_max
-    TL_hits(L+1-settings.MinHomologySearchTargetSize,:) = cell2mat(arrayfun(@(z) length(find((gene_table.ProbeNum==z).*(gene_table.Match == L)>0)),1:size(probes,1),'Un',0));
+    TL_hits(L+1-settings.MinHomologySearchTargetSize,:) = ...
+        cell2mat(arrayfun(@(z) length(find((gene_table.ProbeNum==z).*(gene_table.Match == L).*(gene_table.Expect <= MaxExpectValue).*(BitScore_Function(Lambda,Kappa,gene_table.Score) >= MinBitScore)>0)),1:size(probes,1),'Un',0));
 end
 final_probe_info = cell(length(chosenProbes),13+length(min(settings.MinHomologySearchTargetSize,Lp_designed_min):Lp_designed_max));
 for v = 1:length(chosenProbes)
@@ -902,31 +927,5 @@ fprintf("Number of Final Designed Probes: ")
 fprintf(num2str(size(final_probe_info,1)))
 fprintf('\n')
 fprintf('\n')
-gene_table = gene_table0;clear gene_table0
-%% Get Metric Information (Probes, Final Probe Set)
-%Using Concentrations Solve For Equilibrium and Get Distributions and probe set metrics for detection
-try
-    load([settings.FolderRootName filesep '(' geneNames ')_Tm' num2str(T_hybrid) '_ModelMetrics' designerName '.mat'],'ModelMetrics')
-    fprintf("Loading TrueProbes probe set kinetic-model simulation results and RNA-FISH probe design metrics")
-    fprintf('\n')
-    fprintf('\n')
-catch
-    fprintf("Computing TrueProbes probe set kinetic-model simulation results and RNA-FISH probe design metrics")
-    fprintf('\n')
-    fprintf('\n')
-    tic
-    ModelMetrics = ...
-        RNAsolver_JH2(chosenProbes,settings,probes,gene_table,ExpressionMatrix,DoesProbeBindSite2,dHeq_mod,dSeq_mod,dCp_mod,dHeq_Complement,dSeq_Complement,dCp_Complement);
-    save([settings.FolderRootName filesep '(' geneNames ')_Tm' num2str(T_hybrid) '_ModelMetrics' designerName '.mat'],'ModelMetrics','chosenProbes','settings','-v7.3')
-    tEnd = toc;
-    fprintf("Time elapsed to compute TrueProbes probe metrics %g seconds",round(tEnd,3,"significant"))
-    fprintf('\n')
-    fprintf('\n')
-end
-%% Get Output File with summary of analysis on designed probes
-%% Filter out probes below specific specficity
-
-%% Make/Save Output Figures & Figure Objects
-%Output plots and excel or csv table with statistics
 
 end

@@ -1,4 +1,4 @@
-function chosenProbes = A_ZigZagProbeSelection_V5(probes,gene_table,settings,addSelfProb,packOptimal,Kon,Nvec_RNAmulti,Off_Score,Specificity_Score,Tvec_RNA,Svec_RNA,TPvec_RNA,TSvec_RNA,TPvec_logKOFF_RNA,TPvec_logKOFFdivON_RNA,TPvec_logKONdivOFF_RNA,ExpressionMatrix,DoesProbeBindSite,Kb)
+function chosenProbes = A_ZigZagProbeSelection_V5(probes,gene_table,settings,addSelfProb,packOptimal,Kon,Nvec_RNAmulti,Off_Score,Specificity_Score,Tvec_RNA,Svec_RNA,TPvec_RNA,TSvec_RNA,TPvec_logKOFF_RNA,TPvec_logKOFFdivON_RNA,TPvec_logKONdivOFF_RNA,ExpressionMatrix,DoesProbeBindSite,Kb,probe_Tm)
 % This Function slects probes to design in a zig-zag fashion. 
 % Sorting probes first on based on the number of off-targets,
 % followed by the difference between on-target, off-target,
@@ -8,9 +8,20 @@ function chosenProbes = A_ZigZagProbeSelection_V5(probes,gene_table,settings,add
 % the target with the strongest on-target binding affinity.
 % Remaining probes are picked according to the zig-zag selection, 
 % Accounted for with cross-dimerization potential with all probes already designed.
-
+genProbeTm = 0;
+if nargin < 20
+   genProbeTm = 1;
+end
+isGeneTableEmpty = isempty(gene_table);
+[Lambda, Kappa] = Lookup_blastn_ScoreParameters(settings);
+BitScore_Function = @(L,K,S0) (L*S0-log(K))/log(2);
+if isGeneTableEmpty
+    [~,gene_table] = A4_GenerateGeneTableIndex(settings,gene_table);
+end
 gene_table = sortrows(gene_table,[7 6],'ascend');
 gene_table = gene_table(gene_table.Match>=settings.MinHomologySearchTargetSize,:);
+gene_table = gene_table(gene_table.Expect<=settings.MaxExpectValue,:);
+gene_table = gene_table(BitScore_Function(Lambda,Kappa,gene_table.Score)>=settings.MinBitScore,:);
 MinusStrandedHits = find(contains(gene_table.Strand,'Minus'));
 gene_table_NamesZ = convertCharsToStrings(gene_table.Name);
 contains_RNA = find(ismember(gene_table_NamesZ,settings.RNAdbParser));
@@ -60,37 +71,98 @@ if (settings.RemoveProbesBindingOffTargetRibosomalHits)
     else
         Iz = find(ismember(uniNames,extractBefore(ribosomal_IDs,'.')));
     end
-    ProbesWithRibosomalHits = unique(gene_table.ProbeNum(Iz));
+    ProbesWithRibosomalHits = reshape(unique(gene_table.ProbeNum(Iz)),1,[]);
 else
     ProbesWithRibosomalHits = [];
 end
-
+clear gene_table
 %% Filtering Probes Based on Ribosomal Restrictions and Other Design Constraints
-probe_length = cellfun(@length,probes(:,2));
-%probe_GC = [cellfun(@oligoprop,probes(:,2)).GC];
-%probe_Tm = [cellfun(@ (x) oligoprop(x).Tm(1),probes(:,2))];
-ProbesViolatingLengthRestrictions = find(double(probe_length<settings.MinProbeSize)+double(probe_length>settings.MaxProbeSize)>0);
-UnAllowableProbes = union(ProbesWithRibosomalHits,ProbesViolatingLengthRestrictions);
-% Next Version add min and max GC and max and max Tm requirement which can
-% be added optionally, allows futher comparison of design when further restricting design on other probe thermodynamic properties
-% ProbesViolatingGCRestrictions = find(double(probe_GC<settings.MinGC)+double(probe_GC>settings.MaxGC)>0);
-% ProbesViolatingTmRestrictions = find(double(probe_Tm<settings.MinTm)+double(probe_Tm>settings.MaxTm)>0);
-% UnAllowableProbes = unique([ProbesWithRibosomalHits ProbesViolatingLengthRestrictions ProbesViolatingGCRestrictions ProbesViolatingTmRestrictions]);
+probe_length = reshape(cellfun(@length,probes(:,2)),1,[]);
+probe_oligoprops = cellfun(@oligoprop,probes(:,2));
+probe_GC = [probe_oligoprops.GC];
+if genProbeTm
+probe_Tm = CATnWrapper({probe_oligoprops.Tm},1);
+else
+probe_Tm = reshape(probe_Tm,1,[]);
+end
+probe_MaxHomopolymerRunLength = reshape(cellfun(@(A) max(diff(find([1, diff(double(nt2int(A))),1]))),probes(:,2)),1,[]);
+if isfield(settings,'MinProbeSize')
+    MinProbeSize = settings.MinProbeSize;
+else
+    MinProbeSize = -Inf;
+end
+if isfield(settings,'MaxProbeSize')
+    MaxProbeSize = settings.MaxProbeSize;
+else
+    MaxProbeSize = Inf;
+end
+if isfield(settings,'MinGC')
+    MinGC = settings.MinGC;
+else
+    MinGC = -Inf;
+end
+if isfield(settings,'MaxGC')
+    MaxGC = settings.MaxGC;
+else
+    MaxGC = Inf;
+end
+if isfield(settings,'MinTm')
+    MinTm = settings.MinTm;
+else
+    MinTm = -Inf;
+end
+if isfield(settings,'MaxTm')
+    MaxTm = settings.MaxTm;
+else
+    MaxTm = Inf;
+end
+if isfield(settings,'MaxHomopolymerRunLength')
+    MaxHomopolymerRunLength = settings.MaxHomopolymerRunLength;
+else
+    MaxHomopolymerRunLength = Inf;
+end
+ProbesViolatingLengthRestrictions = find(double(probe_length<MinProbeSize)+double(probe_length>MaxProbeSize)>0);
+ProbesViolatingGCRestrictions = find(double(probe_GC<MinGC)+double(probe_GC>MaxGC)>0);
+ProbesViolatingTmRestrictions = find(double(probe_Tm(1,:)<MinTm)+double(probe_Tm(1,:)>MaxTm)>0);
+ProbesViolatingHomopolymerLengthRestrictions = find(double(probe_MaxHomopolymerRunLength>=MaxHomopolymerRunLength));
+UnAllowableProbes = unique([ProbesWithRibosomalHits ProbesViolatingLengthRestrictions ProbesViolatingGCRestrictions ProbesViolatingTmRestrictions ProbesViolatingHomopolymerLengthRestrictions]);
 
 %% Allow Matrix
-spacing = settings.ProbeSpacing;
-AllowableProbes = setdiff(1:size(probes,1),UnAllowableProbes );
-AllowMatrix = zeros(length(AllowableProbes),length(AllowableProbes));
-for u1 = 1:length(AllowableProbes)
-    u = AllowableProbes(u1);
-    for v1 = 1:length(AllowableProbes)
-       v = AllowableProbes(v1);
-       if (u~=v)
-       AllowMatrix(u1,v1) = double(length(intersect([probes{u,3}-spacing:probes{u,3}+length(probes{u,2})-1+spacing],[probes{v,3}-spacing:probes{v,3}+length(probes{v,2})-1+spacing]))>spacing);   
-       end
-    end
-end
+%spacing = settings.ProbeSpacing;
+%AllowableProbes = setdiff(1:size(probes,1),UnAllowableProbes );
+%AllowMatrix = zeros(length(AllowableProbes),length(AllowableProbes));
+%for u1 = 1:length(AllowableProbes)
+%    u = AllowableProbes(u1);
+%    for v1 = 1:length(AllowableProbes)
+%       v = AllowableProbes(v1);
+%       if (u~=v)
+%       AllowMatrix(u1,v1) = double(length(intersect([probes{u,3}-spacing:probes{u,3}+length(probes{u,2})-1+spacing],[probes{v,3}-spacing:probes{v,3}+length(probes{v,2})-1+spacing]))>spacing);   
+%       end
+%    end
+%end
 
+spacing = settings.ProbeSpacing;
+AllowableProbes = setdiff(1:size(probes,1), UnAllowableProbes);
+P = AllowableProbes(:);
+n = numel(P);
+% Starts and lengths for allowable probes
+starts = cell2mat(probes(P,3));
+lens   = cellfun(@length, probes(P,2));
+% Expanded interval endpoints
+L = starts - spacing;
+R = starts + lens - 1 + spacing;
+% Pairwise overlap length (implicit expansion / R2016b+)
+olen = min(R, R.') - max(L, L.') + 1;
+olen = max(olen, 0);
+mask = (olen > spacing);
+mask(1:n+1:end) = false;
+maskU = triu(mask, 1);
+[i,j] = find(maskU);
+AllowMatrix = sparse([i; j], [j; i], 1, n, n);
+
+idxOf = @(ids) localIdx(AllowableProbes, ids);
+S = sparse(AllowMatrix ~= 0);   % store conflicts as logical sparse
+% or if you already built it with sparse(i,j,1): S = spones(AllowMatrix)>0;
 
 
 %Threshold Specificity and Num Off-Targets
@@ -185,8 +257,9 @@ Num_Multi_Dif = cellfun(@length,ProbesAtDifSites);
 Num_Multi_Same = cellfun(@(x)length(unique(x)),ProbesAtSameSites);  
 Num_MultiSite_Dif = cellfun(@(x)length(unique(x)),ProbesAtDifSites_AllowedBySpacing);    
 Num_MultiSite_Same = cellfun(@length,ProbesAtSameSites_AllowedBySpacing);    
-Num_Excluded_Primary = arrayfun(@(x)sum(AllowMatrix(ismember(AllowableProbes,x),ismember(AllowableProbes,x))),1:size(probes,1));
-catch
+
+%um_Excluded_Primary = arrayfun(@(x)sum(AllowMatrix(ismember(AllowableProbes,x),ismember(AllowableProbes,x))),1:size(probes,1));
+catch 
 end
     %probes off-targets find compares to other probes binding same target
     %in Kon, Koff or Koff/Kon.
@@ -229,10 +302,12 @@ end
 %     if (Nvec_RNAmulti(p)>0)
 %         T_uni = Tvec_RNA{p};%T_uni = unique(TTvec_sub_pick{p}(TPvec_sub_pick{p}~=p));
 %         P_other = arrayfun(@(x) TPvec_sub_pick{p}(double(TPvec_sub_pick{p}~=p).*double(TTvec_sub_pick{p}==T_uni(x))==1),1:length(T_uni),'Un',0);
-        %S_other = arrayfun(@(x) TSvec_sub_pick{p}(double(TPvec_sub_pick{p}~=p).*double(TTvec_sub_pick{p}==T_uni(x))==1),1:length(T_uni),'Un',0);
+%		  S_other = arrayfun(@(x) TSvec_sub_pick{p}(double(TPvec_sub_pick{p}~=p).*double(TTvec_sub_pick{p}==T_uni(x))==1),1:length(T_uni),'Un',0);
 %         Num_P_other = cellfun(@length,P_other);
-%         Num_P_otherAllowed = cell2mat(arrayfun(@(x) sum(sum(AllowMatrix(ismember(AllowableProbes,p),ismember(AllowableProbes,P_other{x}))==0)),1:length(T_uni),'Un',0));                                                            
-%         P_inc = arrayfun(@(x) TPvec_sub_pick{p}(double(TTvec_sub_pick{p}==T_uni(x))==1),1:length(T_uni),'Un',0);
+%         Num_P_otherAllowed = cell2mat(arrayfun(@(x) sum(sum(AllowMatrix(ismember(AllowableProbes,p),ismember(AllowableProbes,P_other{x}))==0)),1:length(T_uni),'Un',0));                                                                   
+%		  r = idxOf(p);  % indices for p (whatever p is)
+%	      Num_P_otherAllowed = cell2mat(arrayfun(@(x) (numel(r)*numel(idxOf(P_other{x})) - nnz(S(r, idxOf(P_other{x})))), 1:length(T_uni), 'Un', 0));
+%		  P_inc = arrayfun(@(x) TPvec_sub_pick{p}(double(TTvec_sub_pick{p}==T_uni(x))==1),1:length(T_uni),'Un',0);
 %         S_inc = arrayfun(@(x) TSvec_sub_pick{p}(double(TTvec_sub_pick{p}==T_uni(x))==1),1:length(T_uni),'Un',0);
 %         T_KOFF = arrayfun(@(x) diag(full(squeeze(Kb(P_inc{x},T_uni(x),S_inc{x}))))',1:length(T_uni),'Un',0);
 %         T_KOFFdivON = arrayfun(@(x) diag(full(squeeze(Kb(P_inc{x},T_uni(x),S_inc{x}))))'./Kon(P_inc{x}),1:length(T_uni),'Un',0);
@@ -270,8 +345,10 @@ fprintf('\n')
 fprintf('\n')
 %dont be strict on ranks as some ranks have 1 or 2 probes only.
 if (~isempty(Probes_WithNo_RNAOFF))
-    Intersection_NoRNAOFF=AllowMatrix(ismember(AllowableProbes,Probes_WithNo_RNAOFF),ismember(AllowableProbes,Probes_WithNo_RNAOFF));
-    IntersectionMap1 = triu(Intersection_NoRNAOFF)-diag(ones(1,length(Probes_WithNo_RNAOFF)));
+    %Intersection_NoRNAOFF=AllowMatrix(ismember(AllowableProbes,Probes_WithNo_RNAOFF),ismember(AllowableProbes,Probes_WithNo_RNAOFF));
+    idx = idxOf(Probes_WithNo_RNAOFF);
+	Intersection_NoRNAOFF = S(idx, idx);
+	IntersectionMap1 = triu(Intersection_NoRNAOFF)-diag(ones(1,length(Probes_WithNo_RNAOFF)));
     IntersectinMap_2 = [sum(abs(IntersectionMap1),1) 1];
     IsLands = find(IntersectinMap_2==1);%1 is start of new group. 
     MacroGroups = arrayfun(@(x) IsLands(x):IsLands(x+1)-1,1:length(IsLands)-1,'Un',0);
@@ -300,8 +377,8 @@ if (~isempty(Probes_WithNo_RNAOFF))
     for vs = 1:length(Groups_s1a)
         vi = Groups_s1a(vs);
         sub_pick_Probes = Range_MacroGroups{vi};
-        [K_S,~,~,~,~,~,~,~,...
-        K_CD,~,~,~,~,~,~,~,~,~,~,~] = A_JH_GenerateSecondaryStructureInfo_V3(probes,[chosenProbes sub_pick_Probes],settings); 
+        [K_S,~,~,~,~,~,~,~,~,~,...
+        K_CD,~,~,~,~,~,~,~,~,~,~,~,~,~] = A_JH_GenerateSecondaryStructureInfo_V3(probes,[chosenProbes sub_pick_Probes],settings); 
         K_S = sum(squeeze(K_S(:,:,N_model)),2,'omitnan');
         K_CD = sum(squeeze(K_CD(:,:,:,N_model)),3,'omitnan');
         sub_pick_Probes_Kon = Range_MacroGroups_logKon{vi}';
@@ -356,8 +433,8 @@ if (~isempty(Probes_WithNo_RNAOFF))
         vi = Groups_s1b(vs);    
         Pi = Range_MacroGroups{vi};
         sub_pick_Probes = Range_MacroGroups{vi};
-        [K_S,~,~,~,~,~,~,~,...
-        K_CD,~,~,~,~,~,~,~,~,~,~,~] = A_JH_GenerateSecondaryStructureInfo_V3(probes,[chosenProbes sub_pick_Probes],settings);
+        [K_S,~,~,~,~,~,~,~,~,~,...
+        K_CD,~,~,~,~,~,~,~,~,~,~,~,~,~] = A_JH_GenerateSecondaryStructureInfo_V3(probes,[chosenProbes sub_pick_Probes],settings);
         K_S = sum(squeeze(K_S(:,:,N_model)),2,'omitnan');
         K_CD = sum(squeeze(K_CD(:,:,:,N_model)),3,'omitnan');
         sub_pick_Probes_Kon = Range_MacroGroups_logKon{vi};
@@ -399,7 +476,12 @@ if (~isempty(Probes_WithNo_RNAOFF))
              if (spacing_matrix(probes{probe_num,3}+spacing_req+Lp-1) == 0 && ismember(probe_num,AllowableProbes)==1)%If the space for the probe is open
                  chosenProbes = [chosenProbes Priority_Pick];
                  spacing_matrix(probes{probe_num,3}:probes{probe_num,3} + spacing_req*2+Lp+ Lpmin-1) = 1; 
-                 Pi_Overlap= Pi(AllowMatrix(ismember(AllowableProbes,Pi),ismember(AllowableProbes,Priority_Pick))==1);
+                %Pi_Overlap= Pi(AllowMatrix(ismember(AllowableProbes,Pi),ismember(AllowableProbes,Priority_Pick))==1);
+				 rPi   = idxOf(Pi);
+				rPrio = idxOf(Priority_Pick);
+
+				hasConflict = full(any(S(rPi, rPrio), 2));   % nPi x 1 logical
+				Pi_Overlap  = Pi(hasConflict);	
                  Pi = setdiff(Pi,[Priority_Pick Pi_Overlap]);     
              end
              if (isempty(Pi))
@@ -413,8 +495,8 @@ if (~isempty(Probes_WithNo_RNAOFF))
         vi = Groups_s1c(vs);
         Pi = Range_MacroGroups{vi};            
         sub_pick_Probes = Range_MacroGroups{vi};
-        [K_S,~,~,~,~,~,~,~,...
-        K_CD,~,~,~,~,~,~,~,~,~,~,~] = A_JH_GenerateSecondaryStructureInfo_V3(probes,[chosenProbes sub_pick_Probes],settings);
+        [K_S,~,~,~,~,~,~,~,~,~,...
+        K_CD,~,~,~,~,~,~,~,~,~,~,~,~,~] = A_JH_GenerateSecondaryStructureInfo_V3(probes,[chosenProbes sub_pick_Probes],settings);
         K_S = sum(squeeze(K_S(:,:,N_model)),2,'omitnan');
         K_CD = sum(squeeze(K_CD(:,:,:,N_model)),3,'omitnan');
         sub_pick_Probes_Kon = Range_MacroGroups_logKon{vi};
@@ -446,8 +528,10 @@ if (~isempty(Probes_WithNo_RNAOFF))
         finishGroup = 0;
         while (finishGroup==0)
              if (packOptimal)
-                 Num_Excluded = arrayfun(@(x)sum(AllowMatrix(ismember(AllowableProbes,Pi),ismember(AllowableProbes,Pi(x)))),1:length(Pi));
-                 Gap_Between = diff(Pi)-1;
+                 %Num_Excluded = arrayfun(@(x)sum(AllowMatrix(ismember(AllowableProbes,Pi),ismember(AllowableProbes,Pi(x)))),1:length(Pi));
+                 rPi = idxOf(Pi);  % indices of Pi within AllowableProbes/S
+				 Num_Excluded = arrayfun(@(k) full(sum(S(rPi, rPi(k)))), 1:numel(rPi));
+				 Gap_Between = diff(Pi)-1;
                  Priority_Pick = Pi(Num_Excluded==min(Num_Excluded));
                  if (length(Priority_Pick)>1)
                      [~,temp] = sort(sub_pick_Probes_Kdec(ismember(sub_pick_Probes,Priority_Pick)),'descend');
@@ -461,7 +545,11 @@ if (~isempty(Probes_WithNo_RNAOFF))
              if (spacing_matrix(probes{probe_num,3}+spacing_req+Lp-1) == 0 && ismember(probe_num,AllowableProbes)==1)%If the space for the probe is open
                  chosenProbes = [chosenProbes Priority_Pick];
                  spacing_matrix(probes{probe_num,3}:probes{probe_num,3} + spacing_req*2+Lp+ Lpmin-1) = 1; 
-                 Pi_Overlap= Pi(AllowMatrix(ismember(AllowableProbes,Pi),ismember(AllowableProbes,Priority_Pick))==1);
+				 rPi   = idxOf(Pi);
+				rPrio = idxOf(Priority_Pick);
+				hasConflict = full(any(S(rPi, rPrio), 2));   % nPi x 1 logical
+				Pi_Overlap  = Pi(hasConflict);
+                %Pi_Overlap= Pi(AllowMatrix(ismember(AllowableProbes,Pi),ismember(AllowableProbes,Priority_Pick))==1);
                  Pi = setdiff(Pi,[Priority_Pick Pi_Overlap]);     
              end
              if (isempty(Pi))
@@ -491,10 +579,17 @@ for vsk = 1:length(NumOffTargetOptions)
             end
         end
            sub_pick_Probes_Pass = vis;
+		   
+		  %rChosen = idxOf(chosenProbes);
+	%	rSub    = idxOf(sub_pick_Probes);
+
+	%	ok = full(sum(S(rChosen, rSub), 1) == 0);   % 1 x nSub logical
+	%	sub_pick_Probes_Pass = sub_pick_Probes(ok);
            %sub_pick_Probes_Pass = sub_pick_Probes(sum(AllowMatrix(ismember(AllowableProbes,chosenProbes),ismember(AllowableProbes,sub_pick_Probes)),1)==0);
         if (~isempty(sub_pick_Probes_Pass))
             sub_pick_Probes_Kon = log10(Kon(sub_pick_Probes_Pass));
-            [K_S,~,~,~,~,~,~,~,K_CD,~,~,~,~,~,~,~,~,~,~,~] = A_JH_GenerateSecondaryStructureInfo_V3(probes,[chosenProbes sub_pick_Probes_Pass],settings);
+            [K_S,~,~,~,~,~,~,~,~,~,...
+            K_CD,~,~,~,~,~,~,~,~,~,~,~,~,~] = A_JH_GenerateSecondaryStructureInfo_V3(probes,[chosenProbes sub_pick_Probes_Pass],settings);
             K_S = sum(squeeze(K_S(:,:,N_model)),2,'omitnan');
             K_CD = sum(squeeze(K_CD(:,:,:,N_model)),3,'omitnan');
             sub_pick_Probes_Ks = log10(K_S(sub_pick_Probes_Pass)+1)';
@@ -518,11 +613,14 @@ for vsk = 1:length(NumOffTargetOptions)
 %                 %probes that bind same RNA at different site
                 ProbesAtDifSites = arrayfun(@(x)cell2mat(arrayfun(@(y)TPvec_sub_pick{x}(TSvec_sub_pick{x}(TTvec_sub_pick{x}==Tvec_sub_pick{x}(y))~=Svec_sub_pick{x}(y)),1:length(Tvec_sub_pick{x}),'Un',0)),...
                     1:length(Pi),'Un',0);
-                ProbesAtDifSites_AllowedBySpacing = arrayfun(@(x) ...    
-                    ProbesAtDifSites{x}(sum(AllowMatrix(ismember(AllowableProbes,[Pi(x) chosenProbes]),ismember(AllowableProbes,ProbesAtDifSites{x})),1)==0),...
-                    1:length(Pi),'Un',0);
+					
+           ProbesAtDifSites_AllowedBySpacing = arrayfun(@(x) ...    
+                  ProbesAtDifSites{x}(sum(AllowMatrix(ismember(AllowableProbes,[Pi(x) chosenProbes]),ismember(AllowableProbes,ProbesAtDifSites{x})),1)==0),...
+                 1:length(Pi),'Un',0);
                 Num_MultiSite = cellfun(@length,ProbesAtDifSites_AllowedBySpacing);    
-                Num_Excluded = arrayfun(@(x)sum(AllowMatrix(ismember(AllowableProbes,Pi),ismember(AllowableProbes,Pi(x)))),1:length(Pi));
+                rPi = idxOf(Pi);  % indices of Pi within AllowableProbes/S
+				Num_Excluded = arrayfun(@(k) full(sum(S(rPi, rPi(k)))), 1:numel(rPi));
+				%Num_Excluded = arrayfun(@(x)sum(AllowMatrix(ismember(AllowableProbes,Pi),ismember(AllowableProbes,Pi(x)))),1:length(Pi));
                 Gap_Between = diff(Pi)-1; 
                 %restrict TPvec where TSvec is different for probe
                 clear TSvec_sub_pick TPsub_sub_pick Tvec_sub_pick Svec_sub_pick TvecID_sub_pick                                         
@@ -571,3 +669,7 @@ end
 %SpecSorted{outGroup(v)} = Noff_Pset_SpecificitySorted;  
 
 end   
+function idx = localIdx(allow, ids)
+    [tf, loc] = ismember(ids, allow);
+    idx = loc(tf);                 % drops ids not in allow
+end

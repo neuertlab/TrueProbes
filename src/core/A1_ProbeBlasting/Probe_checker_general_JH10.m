@@ -19,7 +19,7 @@ function [probes,gene_table] = Probe_checker_general_JH10(probes,Organism,Transc
 
 % probes = PossibleRepAprobes;            %Set this equal to the imported file name
 % save([TranscriptName '_probes'],'probes')
-
+useDatastores = 0;
 db1 = [];
 db2 = [];
 most_recent_num_local = settings.num_parpool_local;
@@ -586,17 +586,229 @@ fprintf('\n')
 fprintf('\n')
 % delete temporary files generated for each batches blast report
 tic
-gene_table = cell(1,N_Batches);
-wb = parwaitbar(N_Batches,'WaitMessage','Loading Batches');
-parfor i = 1:N_Batches
-    if isfile([FolderRootName filesep '(' TranscriptName ')' designerName '_gene_hits_table_batch' num2str(i) '.mat'])
-        gene_table{i} = load([FolderRootName filesep '(' TranscriptName ')' designerName '_gene_hits_table_batch' num2str(i) '.mat']).gene_hits_table_tmp;
+
+
+
+if (useDatastores==0)
+    gene_table = cell(1,N_Batches);
+    wb = parwaitbar(N_Batches,'WaitMessage','Loading Batches');
+    parfor i = 1:N_Batches
+        if isfile([FolderRootName filesep '(' TranscriptName ')' designerName '_gene_hits_table_batch' num2str(i) '.mat'])
+            gene_table{i} = load([FolderRootName filesep '(' TranscriptName ')' designerName '_gene_hits_table_batch' num2str(i) '.mat']).gene_hits_table_tmp;
+        end
+        progress(wb);
     end
-    progress(wb);
+    wb.delete();
+    gene_table = vertcat(gene_table{:});
+    save([settings.FolderRootName filesep '(' TranscriptName ')' '_' settings.rootName '_hits_table' settings.designerName '.mat'],'gene_table','-v7.3')
+
+
+else
+    %generate parquet batch files
+    parquetFolder = fullfile(settings.FolderRootName,['(' TranscriptName ')_' settings.rootName '_' settings.designerName '_gene_hit_table_parquet']);
+    if ~exist(parquetFolder,'dir')
+        mkdir(parquetFolder);
+    end
+    
+    wb = parwaitbar(N_Batches,'WaitMessage','Making Batch Parquets');
+    parfor i = 1:N_Batches
+        fname = fullfile(FolderRootName, ...
+            ['(' TranscriptName ')' designerName '_gene_hits_table_batch' num2str(i) '.mat']);
+        if isfile(fname)
+            tmp = load(fname,'gene_hits_table_tmp');
+            T = tmp.gene_hits_table_tmp;
+            % ---- Split matrix columns ----
+            T.QueryStart   = T.QueryIndices(:,1);
+            T.QueryEnd     = T.QueryIndices(:,2);
+            T.SubjectStart = T.SubjectIndices(:,1);
+            T.SubjectEnd   = T.SubjectIndices(:,2);
+            T = removevars(T,{'QueryIndices','SubjectIndices'});
+            % ---- Convert text safely ----
+            T.Strand        = string(T.Strand);
+            T.ProbeSequence = string(T.ProbeSequence);
+            T.Alignment = cellfun(@(x) join(string(x), newline), ...
+                T.Alignment, ...
+                'UniformOutput', false);
+            T.Alignment = string(T.Alignment);
+            tempFile = fullfile(parquetFolder, ...
+                sprintf(['batch_%04d.parquet'], i));
+            parquetwrite(tempFile, T);
+        end
+        progress(wb);
+    end
+    wb.delete();
+    ds = parquetDatastore(fullfile(parquetFolder,'batch_*.parquet'));
+    ds.Files = sort(ds.Files);   % critical for order
+    mergedParquet = fullfile(settings.FolderRootName, ...
+        ['(' TranscriptName ')_' settings.rootName '_hits_table' settings.designerName '.parquet']);
+    if isfile(mergedParquet)
+        delete(mergedParquet);
+    end
+    try
+        gene_table = readall(ds);   % single materialization
+        parquetwrite(mergedParquet, gene_table);
+        % ---- Restore original schema ----
+        gene_table.QueryIndices   = [gene_table.QueryStart, gene_table.QueryEnd];
+        gene_table.SubjectIndices = [gene_table.SubjectStart, gene_table.SubjectEnd];
+        gene_table = removevars(gene_table, ...
+            {'QueryStart','QueryEnd','SubjectStart','SubjectEnd'});
+        gene_table.Strand        = cellstr(gene_table.Strand);
+        gene_table.ProbeSequence = cellstr(gene_table.ProbeSequence);
+        gene_table.Alignment = cellfun(@(x) char(splitlines(x)), ...
+            cellstr(gene_table.Alignment), ...
+            'UniformOutput', false);
+        gene_table = gene_table(:,{'Score','Expect','Strand','Alignment','QueryIndices','SubjectIndices',...
+            'Name','ProbeSequence','ProbeNum','Match','Possible','Percent'});
+        outputMat = fullfile(settings.FolderRootName, ...
+            ['(' TranscriptName ')_' settings.rootName '_hits_table' settings.designerName '.mat']);
+        save(outputMat,'gene_table','-v7.3');
+    catch
+        reset(ds);
+        % First chunk initializes file
+        Tchunk = read(ds);
+        parquetwrite(mergedParquet, Tchunk);
+        % Remaining chunks written as temp partitions
+        tempFiles = {};
+        k = 1;
+        while hasdata(ds)
+            Tchunk = read(ds);
+            tempName = fullfile(parquetFolder, sprintf('temp_merge_%04d.parquet',k));
+            parquetwrite(tempName, Tchunk);
+            tempFiles{end+1} = tempName;
+            k = k + 1;
+        end
+        dsMerged = parquetDatastore([{mergedParquet}, tempFiles]);
+        dsMerged.Files = sort(dsMerged.Files);
+        totalRows = 0;
+        reset(dsMerged);
+        while hasdata(dsMerged)
+            Tchunk = read(dsMerged);
+            totalRows = totalRows + height(Tchunk);
+        end
+        try
+            outputMat = fullfile(settings.FolderRootName, ...
+                ['(' TranscriptName ')_' settings.rootName '_hits_table' settings.designerName '.mat']);
+            m = matfile(outputMat,'Writable',true);
+            % ---- Preallocate columns directly ----
+            m.Score            = zeros(totalRows,1,'double');
+            m.Expect           = zeros(totalRows,1,'double');
+            m.QueryIndices     = zeros(totalRows,2,'double');
+            m.SubjectIndices   = zeros(totalRows,2,'double');
+            m.ProbeNum         = zeros(totalRows,1,'double');
+            m.Match            = zeros(totalRows,1,'double');
+            m.Possible         = zeros(totalRows,1,'double');
+            m.Percent          = zeros(totalRows,1,'double');
+            % Cell arrays must be preallocated as cell
+            m.Strand        = cell(totalRows,1);
+            m.Alignment     = cell(totalRows,1);
+            m.ProbeSequence = cell(totalRows,1);
+            m.Name          = strings(totalRows,1);   % string column
+            reset(dsMerged);
+            rowStart = 1;
+            while hasdata(dsMerged)
+                Tchunk = read(dsMerged);
+                nRows  = height(Tchunk);
+                rowEnd = rowStart + nRows - 1;
+                % ---- Precompute chunk transforms ONCE ----
+                QueryIndices   = [Tchunk.QueryStart, Tchunk.QueryEnd];
+                SubjectIndices = [Tchunk.SubjectStart, Tchunk.SubjectEnd];
+                Strand        = cellstr(Tchunk.Strand);
+                ProbeSequence = cellstr(Tchunk.ProbeSequence);
+                Alignment     = cellfun(@(x) char(splitlines(x)), ...
+                    cellstr(Tchunk.Alignment), ...
+                    'UniformOutput', false);
+                % ---- Numeric block writes (fast) ----
+                m.Score(rowStart:rowEnd)          = Tchunk.Score;
+                m.Expect(rowStart:rowEnd)         = Tchunk.Expect;
+                m.QueryIndices(rowStart:rowEnd,:) = QueryIndices;
+                m.SubjectIndices(rowStart:rowEnd,:) = SubjectIndices;
+                m.ProbeNum(rowStart:rowEnd)       = Tchunk.ProbeNum;
+                m.Match(rowStart:rowEnd)          = Tchunk.Match;
+                m.Possible(rowStart:rowEnd)       = Tchunk.Possible;
+                m.Percent(rowStart:rowEnd)        = Tchunk.Percent;
+                % ---- Cell writes (still block, minimal overhead) ----
+                m.Strand(rowStart:rowEnd)        = Strand;
+                m.Alignment(rowStart:rowEnd)     = Alignment;
+                m.ProbeSequence(rowStart:rowEnd) = ProbeSequence;
+                m.Name(rowStart:rowEnd)          = Tchunk.Name;
+                rowStart = rowEnd + 1;
+            end
+            data = load(outputMat);
+            gene_table = table( ...
+                data.Score, ...
+                data.Expect, ...
+                data.Strand, ...
+                data.Alignment, ...
+                data.QueryIndices, ...
+                data.SubjectIndices, ...
+                data.Name, ...
+                data.ProbeSequence, ...
+                data.ProbeNum, ...
+                data.Match, ...
+                data.Possible, ...
+                data.Percent, ...
+                'VariableNames',{ ...
+                'Score','Expect','Strand','Alignment', ...
+                'QueryIndices','SubjectIndices', ...
+                'Name','ProbeSequence','ProbeNum', ...
+                'Match','Possible','Percent'});
+            save(outputMat,'gene_table','-append');
+        catch
+            varNames = { ...
+                'Score','Expect','Strand','Alignment', ...
+                'QueryIndices','SubjectIndices', ...
+                'Name','ProbeSequence','ProbeNum', ...
+                'Match','Possible','Percent'};
+            varTypes = { ...
+                'double','double','cell','cell', ...
+                'double','double', ...
+                'string','cell','double', ...
+                'double','double','double'};
+            gene_table = table('Size',[totalRows numel(varNames)], ...
+                'VariableTypes',varTypes, ...
+                'VariableNames',varNames);
+            % Fix matrix-valued variables to 2 columns
+            gene_table.QueryIndices   = zeros(totalRows,2);
+            gene_table.SubjectIndices = zeros(totalRows,2);
+            outputMat = fullfile(settings.FolderRootName, ...
+                ['(' TranscriptName ')_' settings.rootName '_hits_table' settings.designerName '.mat']);
+            m = matfile(outputMat,'Writable',true);
+            m.gene_table = gene_table;
+            clear gene_table
+            reset(dsMerged);
+            rowStart = 1;
+            while hasdata(dsMerged)
+                Tchunk = read(dsMerged);
+                nRows  = height(Tchunk);
+                % ---- Back convert chunk ----
+                QueryIndices   = [Tchunk.QueryStart, Tchunk.QueryEnd];
+                SubjectIndices = [Tchunk.SubjectStart, Tchunk.SubjectEnd];
+                Strand        = cellstr(Tchunk.Strand);
+                ProbeSequence = cellstr(Tchunk.ProbeSequence);
+                Alignment     = cellfun(@(x) char(splitlines(x)), ...
+                    cellstr(Tchunk.Alignment), ...
+                    'UniformOutput', false);
+                rowEnd = rowStart + nRows - 1;
+                % ---- Assign into MAT-file table ----
+                m.gene_table.Score(rowStart:rowEnd) = Tchunk.Score;
+                m.gene_table.Expect(rowStart:rowEnd) = Tchunk.Expect;
+                m.gene_table.Strand(rowStart:rowEnd) = Strand;
+                m.gene_table.Alignment(rowStart:rowEnd) = Alignment;
+                m.gene_table.QueryIndices(rowStart:rowEnd,:) = QueryIndices;
+                m.gene_table.SubjectIndices(rowStart:rowEnd,:) = SubjectIndices;
+                m.gene_table.Name(rowStart:rowEnd) = Tchunk.Name;
+                m.gene_table.ProbeSequence(rowStart:rowEnd) = ProbeSequence;
+                m.gene_table.ProbeNum(rowStart:rowEnd) = Tchunk.ProbeNum;
+                m.gene_table.Match(rowStart:rowEnd) = Tchunk.Match;
+                m.gene_table.Possible(rowStart:rowEnd) = Tchunk.Possible;
+                m.gene_table.Percent(rowStart:rowEnd) = Tchunk.Percent;
+                rowStart = rowEnd + 1;
+            end
+        end
+    end
 end
-wb.delete();
-gene_table = vertcat(gene_table{:});
-save([settings.FolderRootName filesep '(' TranscriptName ')' '_' settings.rootName '_hits_table' settings.designerName '.mat'],'gene_table','-v7.3')
+
+
 save([settings.FolderRootName filesep '(' TranscriptName ')' '_' settings.rootName '_fail_nums' settings.designerName '.mat'],'fail_nums','-v7.3')
 tEnd = toc;
 fprintf('\n')
